@@ -3,25 +3,36 @@ import GlassPulseCore
 import SwiftUI
 
 /// Compact frosted-glass Menu Bar popover offering live readouts across all four Metric Kinds,
-/// Arrange Mode and Float on Top toggles, per-Card visibility controls with inline Screen Points,
-/// saved Spot management, Reset Layout, and Quit.
+/// Arrange Mode, Float on Top, quick Appearance toggles (Graphs & Details), per-Card visibility
+/// controls with live Screen Points and dimensions, saved Spot management, Open Settings…,
+/// Reset Layout, and Quit.
 struct MenuBarPopoverView: View {
     let controller: GlassPulseController
+    let onOpenSettings: () -> Void
     let onQuit: () -> Void
 
+    private var palette: CardPalette {
+        CardPalette(theme: controller.deck.appearance.colorTheme)
+    }
+
+    private var accentInk: Color {
+        palette.isMonochrome ? Color.primary.opacity(0.86) : palette.accent
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 11) {
             headerSection
             liveReadoutStrip
             modeControlsSection
             cardsSection
             spotsSection
+            openSettingsButton
             Divider()
-                .opacity(0.35)
+                .opacity(0.32)
             footerSection
         }
         .padding(14)
-        .frame(width: 316)
+        .frame(width: 336)
         .background(
             VisualEffectBlurView(
                 material: .popover,
@@ -37,7 +48,7 @@ struct MenuBarPopoverView: View {
         HStack(spacing: 8) {
             Image(systemName: "waveform.path.ecg")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(MetricKind.cpu.primaryAccentColor)
+                .foregroundStyle(accentInk)
 
             Text("GlassPulse")
                 .font(.system(size: 13.5, weight: .semibold, design: .rounded))
@@ -48,16 +59,25 @@ struct MenuBarPopoverView: View {
             if controller.isArrangeMode {
                 Text("Arrange Mode")
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(MetricKind.cpu.primaryAccentColor)
+                    .foregroundStyle(palette.isMonochrome ? Color.primary : palette.accent)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2.5)
                     .background(
                         Capsule(style: .continuous)
-                            .fill(MetricKind.cpu.primaryAccentColor.opacity(0.16))
+                            .fill(
+                                palette.isMonochrome
+                                    ? Color.primary.opacity(0.11)
+                                    : palette.accent.opacity(0.15)
+                            )
                     )
                     .overlay(
                         Capsule(style: .continuous)
-                            .strokeBorder(MetricKind.cpu.primaryAccentColor.opacity(0.35), lineWidth: 0.5)
+                            .strokeBorder(
+                                palette.isMonochrome
+                                    ? Color.primary.opacity(0.24)
+                                    : palette.accent.opacity(0.34),
+                                lineWidth: 0.5
+                            )
                     )
             } else {
                 Text(controller.snapshot.sample.power.thermalLevel.label)
@@ -82,7 +102,7 @@ struct MenuBarPopoverView: View {
                     HStack(spacing: 3) {
                         Image(systemName: metric.symbolName)
                             .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(metric.primaryAccentColor)
+                            .foregroundStyle(palette.isMonochrome ? Color.secondary : palette.accent)
                         Text(metric.shortTitle)
                             .font(.system(size: 9.5, weight: .medium, design: .rounded))
                             .foregroundStyle(.secondary)
@@ -100,73 +120,60 @@ struct MenuBarPopoverView: View {
                 .padding(.horizontal, 4)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
+                        .fill(Color.primary.opacity(0.055))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color.white.opacity(0.10), lineWidth: 0.5)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
                 )
             }
         }
     }
 
-    // MARK: - Arrange Mode & Float on Top
+    // MARK: - Arrange Mode, Float on Top & Quick Appearance Toggles
 
     private var modeControlsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let isArrangeActive = controller.isArrangeMode
+
+        return VStack(alignment: .leading, spacing: 7) {
             Button {
                 controller.toggleArrangeMode()
             } label: {
                 HStack(spacing: 7) {
                     Image(
-                        systemName: controller.isArrangeMode
+                        systemName: isArrangeActive
                             ? "checkmark.circle.fill"
                             : "arrow.up.and.down.and.arrow.left.and.right"
                     )
                     .font(.system(size: 12, weight: .semibold))
 
-                    Text(controller.isArrangeMode ? "Done Arranging" : "Arrange Mode")
+                    Text(isArrangeActive ? "Done Arranging" : "Arrange Mode")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
 
                     Spacer()
 
-                    Text(controller.isArrangeMode ? "Esc" : "⌘⇧A")
-                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                    Text(isArrangeActive ? "Esc" : "⌘⇧A")
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
                         .opacity(0.8)
                 }
-                .foregroundStyle(controller.isArrangeMode ? Color.white : Color.primary)
+                .foregroundStyle(arrangeButtonForeground)
                 .padding(.horizontal, 11)
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(
-                            controller.isArrangeMode
-                                ? AnyShapeStyle(
-                                    LinearGradient(
-                                        colors: MetricKind.cpu.gradientColors,
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                : AnyShapeStyle(Color.primary.opacity(0.09))
-                        )
+                        .fill(arrangeButtonFill)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            controller.isArrangeMode
-                                ? Color.white.opacity(0.28)
-                                : Color.white.opacity(0.12),
-                            lineWidth: 0.6
-                        )
+                        .strokeBorder(arrangeButtonBorder, lineWidth: 0.6)
                 )
             }
             .buttonStyle(.plain)
             .keyboardShortcut("a", modifiers: [.command, .shift])
 
-            if controller.isArrangeMode {
-                Text("Drag any Card on desktop · click Done when finished")
+            if isArrangeActive {
+                Text("Drag or corner-resize any Card on desktop · click Done when finished")
                     .font(.system(size: 10.5, weight: .regular, design: .rounded))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -197,12 +204,90 @@ struct MenuBarPopoverView: View {
                 .controlSize(.small)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.vertical, 6.5)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .fill(Color.primary.opacity(0.05))
             )
+
+            // Quick compact Appearance toggles for Graphs and Details
+            HStack(spacing: 6) {
+                compactAppearanceToggle(
+                    title: "Graphs",
+                    symbolName: "chart.xyaxis.line",
+                    helpText: "Show or hide sparkline graphs on Cards",
+                    isOn: Binding(
+                        get: { controller.deck.appearance.showGraphs },
+                        set: { controller.setShowGraphs($0) }
+                    )
+                )
+
+                compactAppearanceToggle(
+                    title: "Details",
+                    symbolName: "list.bullet.rectangle",
+                    helpText: "Show or hide secondary detail stats on Cards",
+                    isOn: Binding(
+                        get: { controller.deck.appearance.showSecondaryStats },
+                        set: { controller.setShowSecondaryStats($0) }
+                    )
+                )
+            }
         }
+    }
+
+    private var arrangeButtonForeground: Color {
+        guard controller.isArrangeMode else { return Color.primary }
+        return palette.isMonochrome ? Color(nsColor: .windowBackgroundColor) : Color.primary
+    }
+
+    private var arrangeButtonFill: Color {
+        guard controller.isArrangeMode else { return Color.primary.opacity(0.08) }
+        return palette.isMonochrome ? Color.primary : palette.accent.opacity(0.20)
+    }
+
+    private var arrangeButtonBorder: Color {
+        guard controller.isArrangeMode else { return Color.primary.opacity(0.12) }
+        return palette.isMonochrome ? Color.primary.opacity(0.9) : palette.accent.opacity(0.55)
+    }
+
+    private func compactAppearanceToggle(
+        title: String,
+        symbolName: String,
+        helpText: String,
+        isOn: Binding<Bool>
+    ) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: symbolName)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(
+                    isOn.wrappedValue
+                        ? (palette.isMonochrome ? Color.primary.opacity(0.85) : palette.accent)
+                        : Color.secondary
+                )
+
+            Text(title)
+                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .foregroundStyle(.primary)
+
+            Spacer(minLength: 4)
+
+            Toggle("", isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .help(helpText)
     }
 
     // MARK: - Cards Section
@@ -214,29 +299,44 @@ struct MenuBarPopoverView: View {
             VStack(spacing: 4) {
                 ForEach(MetricKind.allCases) { metric in
                     let isVisible = controller.isCardVisible(metric)
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         Image(systemName: metric.symbolName)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(isVisible ? metric.primaryAccentColor : Color.secondary)
-                            .frame(width: 16)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isVisible ? accentInk : Color.secondary)
+                            .frame(width: 15)
 
                         Text(metric.title)
-                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .font(.system(size: 11.5, weight: .medium, design: .rounded))
                             .foregroundStyle(isVisible ? .primary : .secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
 
                         Spacer(minLength: 4)
 
                         if isVisible {
-                            Text(ScreenCoordinateConverter.formatCoordinates(controller.screenPoint(for: metric)))
-                                .font(.system(size: 10, weight: .medium, design: .monospaced))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                        .fill(Color.primary.opacity(0.06))
-                                )
+                            HStack(spacing: 4) {
+                                Text(ScreenCoordinateConverter.formatCoordinates(controller.screenPoint(for: metric)))
+                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .fill(Color.primary.opacity(0.06))
+                                    )
+
+                                Text(controller.cardSize(for: metric).formattedDimensions)
+                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .fill(Color.primary.opacity(0.06))
+                                    )
+                            }
                         } else {
                             Text("Hidden")
                                 .font(.system(size: 10, weight: .regular, design: .rounded))
@@ -306,7 +406,7 @@ struct MenuBarPopoverView: View {
                         }
                     }
                 }
-                .frame(maxHeight: 132)
+                .frame(maxHeight: 124)
             }
         }
     }
@@ -315,7 +415,7 @@ struct MenuBarPopoverView: View {
         HStack(spacing: 6) {
             Image(systemName: "mappin.and.ellipse")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(MetricKind.cpu.primaryAccentColor)
+                .foregroundStyle(palette.isMonochrome ? Color.secondary : palette.accent)
 
             Text("\(spot.name) · \(ScreenCoordinateConverter.formatCoordinates(spot.point))")
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
@@ -371,6 +471,50 @@ struct MenuBarPopoverView: View {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Color.primary.opacity(0.045))
         )
+    }
+
+    // MARK: - Open Settings Window
+
+    private var openSettingsButton: some View {
+        Button {
+            onOpenSettings()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(accentInk)
+
+                Text("Open Settings…")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.primary)
+
+                Spacer()
+
+                Text("⌘,")
+                    .font(.system(size: 10, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(Color.primary.opacity(0.07))
+                    )
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7.5)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.5)
+            )
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(",", modifiers: [.command])
+        .help("Open the full GlassPulse Settings Window")
     }
 
     // MARK: - Footer
