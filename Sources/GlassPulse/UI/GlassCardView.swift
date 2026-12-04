@@ -26,105 +26,16 @@ struct CardActionHandlers: Sendable {
     }
 }
 
-/// Responsive layout metrics computed from a Card's live dimensions and Appearance settings.
-private struct CardLayoutMetrics {
-    let width: CGFloat
-    let height: CGFloat
-    let cornerRadius: CGFloat
-    let horizontalPadding: CGFloat
-    let verticalPadding: CGFloat
-    let headerHeight: CGFloat
-    let headerSpacing: CGFloat
-    let sectionGap: CGFloat
-    let iconFontSize: CGFloat
-    let titleFontSize: CGFloat
-    let badgeFontSize: CGFloat
-    let primaryDetailFontSize: CGFloat
-    let secondaryDetailFontSize: CGFloat
-    let ringDiameter: CGFloat
-    let ringLineWidth: CGFloat
-    let middleHorizontalSpacing: CGFloat
-    let useShortTitle: Bool
-    let useCompactMemoryBreakdown: Bool
-
-    init(width: CGFloat, height: CGFloat, appearance: AppearanceSettings) {
-        self.width = width
-        self.height = height
-
-        let minW = CGFloat(CardSize.minimum.width)
-        let maxW = CGFloat(CardSize.maximum.width)
-        let minH = CGFloat(CardSize.minimum.height)
-        let maxH = CGFloat(CardSize.maximum.height)
-
-        let wRatio = Self.clamp01((width - minW) / max(1, maxW - minW))
-        let hRatio = Self.clamp01((height - minH) / max(1, maxH - minH))
-        let scale = 0.45 * wRatio + 0.55 * hRatio
-        let minRatio = min(wRatio, hRatio)
-
-        self.cornerRadius = Self.lerp(13, 22, minRatio)
-        self.horizontalPadding = Self.lerp(8, 18, wRatio)
-        self.verticalPadding = Self.lerp(6, 15, hRatio)
-        self.headerHeight = Self.lerp(14, 24, hRatio)
-        self.headerSpacing = Self.lerp(4, 7, wRatio)
-        self.sectionGap = Self.lerp(3, 10, hRatio)
-
-        self.iconFontSize = Self.lerp(9.0, 13.5, scale)
-        self.titleFontSize = Self.lerp(10.0, 15.0, scale)
-        self.badgeFontSize = Self.lerp(8.5, 11.5, scale)
-        self.primaryDetailFontSize = Self.lerp(9.5, 14.5, scale)
-        self.secondaryDetailFontSize = Self.lerp(8.5, 12.5, scale)
-        self.middleHorizontalSpacing = Self.lerp(7, 15, wRatio)
-
-        self.useShortTitle = width < 194
-        self.useCompactMemoryBreakdown = width < 210
-
-        let innerHeight = max(24, height - verticalPadding * 2)
-        let innerWidth = max(40, width - horizontalPadding * 2)
-        let bodyHeight = max(24, innerHeight - headerHeight - sectionGap)
-
-        let targetRing: CGFloat
-        switch (appearance.showGraphs, appearance.showSecondaryStats) {
-        case (true, true):
-            // Reserve clean space for the rolling sparkline below the ring + stats row.
-            let maxRingForSparkline = max(32, bodyHeight - sectionGap - max(18, bodyHeight * 0.34))
-            let preferredRing = Self.lerp(34, 68, minRatio)
-            let maxRingForWidth = innerWidth * 0.34
-            targetRing = min(preferredRing, maxRingForSparkline, maxRingForWidth)
-
-        case (true, false):
-            // Centered ring above sparkline with slightly more breathing room.
-            let maxRingForSparkline = max(34, bodyHeight - sectionGap - max(18, bodyHeight * 0.34))
-            let preferredRing = Self.lerp(36, 76, minRatio)
-            targetRing = min(preferredRing, maxRingForSparkline, innerWidth * 0.56)
-
-        case (false, true):
-            // No sparkline: center ring + stats row comfortably in the full body height.
-            let preferredRing = Self.lerp(40, 82, minRatio)
-            targetRing = min(preferredRing, bodyHeight - 4, innerWidth * 0.38)
-
-        case (false, false):
-            // Ultra-minimal Card: prominently centered ring filling the balanced glass frame.
-            let preferredRing = Self.lerp(44, 112, minRatio)
-            targetRing = min(preferredRing, bodyHeight - 4, innerWidth * 0.62)
-        }
-
-        self.ringDiameter = max(32, targetRing.rounded())
-        self.ringLineWidth = max(3.2, min(7.0, self.ringDiameter * 0.095))
-    }
-
-    private static func clamp01(_ value: CGFloat) -> CGFloat {
-        min(1, max(0, value))
-    }
-
-    private static func lerp(_ start: CGFloat, _ end: CGFloat, _ t: CGFloat) -> CGFloat {
-        start + (end - start) * t
-    }
-}
-
-/// A single frosted-glass desktop Card rendering one Metric Kind with its circular progress ring,
+/// A single frosted-glass desktop Card rendering one Metric Kind with its Gauge,
 /// optional secondary detail readouts, optional rolling 60-sample sparkline, and Arrange Mode controls.
 /// Defaults to pure monochrome frosted glass with zero colored glow.
 struct GlassCardView: View {
+    private struct MetricReadout {
+        let progress: Double
+        let valueText: String
+        let isDimmed: Bool
+    }
+
     let metric: MetricKind
     let sample: TelemetrySample
     let history: [Double]
@@ -134,6 +45,7 @@ struct GlassCardView: View {
     let actions: CardActionHandlers
     let appearance: AppearanceSettings
     let cardSize: CardSize
+    let usesSystemVibrancy: Bool
 
     @State private var showCopiedFeedback = false
     @State private var copiedResetTask: Task<Void, Never>?
@@ -147,7 +59,8 @@ struct GlassCardView: View {
         spots: [Spot] = [],
         actions: CardActionHandlers = CardActionHandlers(),
         appearance: AppearanceSettings = .default,
-        cardSize: CardSize = .standard
+        cardSize: CardSize = .standard,
+        usesSystemVibrancy: Bool = true
     ) {
         self.metric = metric
         self.sample = sample
@@ -158,10 +71,7 @@ struct GlassCardView: View {
         self.actions = actions
         self.appearance = appearance
         self.cardSize = cardSize.clamped()
-    }
-
-    private var palette: CardPalette {
-        CardPalette(theme: appearance.colorTheme)
+        self.usesSystemVibrancy = usesSystemVibrancy
     }
 
     var body: some View {
@@ -170,36 +80,40 @@ struct GlassCardView: View {
         GeometryReader { proxy in
             let width = proxy.size.width > 1 ? proxy.size.width : CGFloat(clampedCardSize.width)
             let height = proxy.size.height > 1 ? proxy.size.height : CGFloat(clampedCardSize.height)
-            let metrics = CardLayoutMetrics(width: width, height: height, appearance: appearance)
             let liveCardSize = CardSize(width: Double(width), height: Double(height)).clamped()
-            let cardShape = RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous)
+            let geometry = CardVisualGeometry.solve(for: liveCardSize, appearance: appearance)
+            let palette = CardPalette(
+                theme: appearance.colorTheme,
+                highContrast: geometry.usesLowOpacityContrastScrim
+            )
+            let cornerRadius = CGFloat(geometry.cornerRadius)
+            let cardShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
             ZStack {
-                // Native frosted-glass vibrancy surface
-                VisualEffectBlurView(
-                    material: .hudWindow,
-                    blendingMode: .behindWindow,
-                    state: .active
-                )
+                // Decoupled frosted-glass backdrop (completely omitted at 0% Background Opacity when locked)
+                backdropLayer(geometry: geometry, cornerRadius: cornerRadius)
 
-                // Subtle neutral glass surface sheen (zero color, zero glow)
-                glassSheenOverlay
+                // Subtle neutral glass surface sheen scaled strictly by Background Opacity
+                if geometry.borderOpacityMultiplier > 0.001 {
+                    glassSheenOverlay
+                        .opacity(geometry.borderOpacityMultiplier)
+                }
 
-                // Primary responsive Card layout
-                cardBody(metrics: metrics)
-                    .padding(.horizontal, metrics.horizontalPadding)
-                    .padding(.vertical, metrics.verticalPadding)
+                // Primary responsive Card layout (always 100% foreground legibility)
+                cardBody(geometry: geometry, width: width, height: height, palette: palette)
+                    .padding(.horizontal, CGFloat(geometry.horizontalPadding))
+                    .padding(.vertical, CGFloat(geometry.verticalPadding))
 
                 // Arrange Mode controls and live coordinate/dimension readout
                 if isArrangeMode {
-                    arrangeModeOverlay(metrics: metrics, liveSize: liveCardSize)
+                    arrangeModeOverlay(width: width, liveSize: liveCardSize, palette: palette)
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 }
             }
             .frame(width: width, height: height)
             .clipShape(cardShape)
             .overlay {
-                borderOverlay(shape: cardShape)
+                borderOverlay(shape: cardShape, geometry: geometry, palette: palette)
             }
             .animation(.easeInOut(duration: 0.2), value: isArrangeMode)
         }
@@ -220,48 +134,202 @@ struct GlassCardView: View {
     // MARK: - Responsive Card Body
 
     @ViewBuilder
-    private func cardBody(metrics: CardLayoutMetrics) -> some View {
+    private func cardBody(
+        geometry: CardVisualGeometry,
+        width: CGFloat,
+        height: CGFloat,
+        palette: CardPalette
+    ) -> some View {
+        let sectionSpacing = CGFloat(geometry.sectionSpacing)
+
         VStack(spacing: 0) {
-            headerRow(metrics: metrics)
-                .padding(.bottom, metrics.sectionGap)
+            headerRow(geometry: geometry, width: width, palette: palette)
+                .padding(.bottom, sectionSpacing)
 
             if appearance.showGraphs {
-                middleSection(metrics: metrics)
-                    .padding(.bottom, metrics.sectionGap)
+                middleSection(geometry: geometry, width: width, height: height, palette: palette)
+                    .frame(height: CGFloat(geometry.availableCenterHeight))
+                    .padding(.bottom, sectionSpacing)
 
                 SparklineView(values: history, palette: palette)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .opacity(isArrangeMode ? 0.24 : 1.0)
                     .animation(.easeInOut(duration: 0.2), value: isArrangeMode)
             } else {
-                Spacer(minLength: 0)
-                middleSection(metrics: metrics)
-                Spacer(minLength: 0)
+                middleSection(geometry: geometry, width: width, height: height, palette: palette)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
 
     @ViewBuilder
-    private func middleSection(metrics: CardLayoutMetrics) -> some View {
-        if appearance.showSecondaryStats {
-            HStack(spacing: metrics.middleHorizontalSpacing) {
-                ringView(metrics: metrics)
+    private func middleSection(
+        geometry: CardVisualGeometry,
+        width: CGFloat,
+        height: CGFloat,
+        palette: CardPalette
+    ) -> some View {
+        let readout = metricReadout()
+        let isCompact = width < 194 || height < 110
+        let horizontalSpacing = max(7, min(15, CGFloat(geometry.horizontalPadding) * 0.85))
 
-                VStack(alignment: .leading, spacing: max(2, metrics.sectionGap * 0.45)) {
-                    primaryDetailLine(metrics: metrics)
-                    secondaryDetailLine(metrics: metrics)
+        switch appearance.gaugeStyle {
+        case .ring, .arc:
+            if appearance.showSecondaryStats {
+                HStack(spacing: horizontalSpacing) {
+                    MetricGaugeView(
+                        style: appearance.gaugeStyle,
+                        progress: readout.progress,
+                        valueText: readout.valueText,
+                        palette: palette,
+                        geometry: geometry,
+                        isCompact: isCompact,
+                        isDimmed: readout.isDimmed
+                    )
+
+                    detailLinesStack(
+                        geometry: geometry,
+                        width: width,
+                        palette: palette,
+                        alignment: .leading,
+                        showSecondLine: true
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            } else {
+                MetricGaugeView(
+                    style: appearance.gaugeStyle,
+                    progress: readout.progress,
+                    valueText: readout.valueText,
+                    palette: palette,
+                    geometry: geometry,
+                    isCompact: isCompact,
+                    isDimmed: readout.isDimmed
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
-            .frame(height: metrics.ringDiameter)
-        } else {
-            ringView(metrics: metrics)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .frame(height: metrics.ringDiameter)
+
+        case .bar, .segmented:
+            if appearance.showSecondaryStats {
+                let gaugeHeight = appearance.gaugeStyle == .bar ? geometry.barHeight : geometry.segmentedHeight
+                let innerGap = max(2.0, geometry.sectionSpacing * 0.6)
+                let remainingHeight = geometry.availableCenterHeight - gaugeHeight - innerGap
+                let showSecondLine = remainingHeight >= 21.0
+
+                MetricGaugeView(
+                    style: appearance.gaugeStyle,
+                    progress: readout.progress,
+                    valueText: readout.valueText,
+                    palette: palette,
+                    geometry: geometry,
+                    isCompact: isCompact,
+                    isDimmed: readout.isDimmed
+                ) {
+                    detailLinesStack(
+                        geometry: geometry,
+                        width: width,
+                        palette: palette,
+                        alignment: .trailing,
+                        showSecondLine: showSecondLine
+                    )
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            } else {
+                MetricGaugeView(
+                    style: appearance.gaugeStyle,
+                    progress: readout.progress,
+                    valueText: readout.valueText,
+                    palette: palette,
+                    geometry: geometry,
+                    isCompact: isCompact,
+                    isDimmed: readout.isDimmed
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            }
+
+        case .numberOnly:
+            if appearance.showSecondaryStats {
+                HStack(spacing: horizontalSpacing) {
+                    MetricGaugeView(
+                        style: .numberOnly,
+                        progress: readout.progress,
+                        valueText: readout.valueText,
+                        palette: palette,
+                        geometry: geometry,
+                        isCompact: isCompact,
+                        isDimmed: readout.isDimmed
+                    )
+                    .layoutPriority(1)
+
+                    detailLinesStack(
+                        geometry: geometry,
+                        width: width,
+                        palette: palette,
+                        alignment: .leading,
+                        showSecondLine: true
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            } else {
+                MetricGaugeView(
+                    style: .numberOnly,
+                    progress: readout.progress,
+                    valueText: readout.valueText,
+                    palette: palette,
+                    geometry: geometry,
+                    isCompact: isCompact,
+                    isDimmed: readout.isDimmed
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func detailLinesStack(
+        geometry: CardVisualGeometry,
+        width: CGFloat,
+        palette: CardPalette,
+        alignment: HorizontalAlignment,
+        showSecondLine: Bool
+    ) -> some View {
+        let lineSpacing = max(1.5, CGFloat(geometry.sectionSpacing) * 0.45)
+
+        VStack(alignment: alignment, spacing: lineSpacing) {
+            primaryDetailLine(geometry: geometry, palette: palette)
+            if showSecondLine {
+                secondaryDetailLine(geometry: geometry, width: width, palette: palette)
+            }
         }
     }
 
     // MARK: - Glass Surface & Borders
+
+    @ViewBuilder
+    private func backdropLayer(geometry: CardVisualGeometry, cornerRadius: CGFloat) -> some View {
+        if geometry.backdropOpacity > 0.02 {
+            if usesSystemVibrancy {
+                VisualEffectBlurView(
+                    material: .hudWindow,
+                    blendingMode: .behindWindow,
+                    state: .active,
+                    cornerRadius: cornerRadius,
+                    opacity: geometry.backdropOpacity
+                )
+            } else {
+                ZStack {
+                    Color.black.opacity(0.28 * geometry.backdropOpacity)
+                    Color.white.opacity(0.11 * geometry.backdropOpacity)
+                }
+                .allowsHitTesting(false)
+            }
+        } else if isArrangeMode {
+            // Nearly invisible hit surface active only in Arrange Mode so 0%-opacity Cards remain draggable.
+            Color.white.opacity(0.01)
+        }
+    }
 
     private var glassSheenOverlay: some View {
         LinearGradient(
@@ -276,25 +344,45 @@ struct GlassCardView: View {
         .allowsHitTesting(false)
     }
 
-    private func borderOverlay(shape: RoundedRectangle) -> some View {
-        shape
-            .strokeBorder(
-                isArrangeMode ? palette.arrangeBorder : palette.border,
-                lineWidth: isArrangeMode ? 1.5 : 1.0
-            )
-            .allowsHitTesting(false)
+    private func borderOverlay(
+        shape: RoundedRectangle,
+        geometry: CardVisualGeometry,
+        palette: CardPalette
+    ) -> some View {
+        Group {
+            if isArrangeMode {
+                shape
+                    .strokeBorder(palette.arrangeBorder, lineWidth: 1.5)
+            } else if geometry.borderOpacityMultiplier > 0.001 {
+                shape
+                    .strokeBorder(
+                        palette.border.opacity(geometry.borderOpacityMultiplier),
+                        lineWidth: 1.0
+                    )
+            }
+        }
+        .allowsHitTesting(false)
     }
 
     // MARK: - Header Row
 
-    private func headerRow(metrics: CardLayoutMetrics) -> some View {
-        HStack(spacing: metrics.headerSpacing) {
+    private func headerRow(
+        geometry: CardVisualGeometry,
+        width: CGFloat,
+        palette: CardPalette
+    ) -> some View {
+        let useShortTitle = width < 194
+        let headerSpacing: CGFloat = useShortTitle ? 4 : 6
+        let iconFontSize = CGFloat(geometry.headerIconSize)
+        let titleFontSize = CGFloat(geometry.headerFontSize)
+
+        return HStack(spacing: headerSpacing) {
             Image(systemName: metric.symbolName)
-                .font(.system(size: metrics.iconFontSize, weight: .semibold))
+                .font(.system(size: iconFontSize, weight: .semibold))
                 .foregroundStyle(palette.accent)
 
-            Text(metrics.useShortTitle ? metric.shortTitle : metric.title)
-                .font(.system(size: metrics.titleFontSize, weight: .semibold, design: .rounded))
+            Text(useShortTitle ? metric.shortTitle : metric.title)
+                .font(.system(size: titleFontSize, weight: .semibold, design: .rounded))
                 .foregroundStyle(palette.foreground)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -303,47 +391,59 @@ struct GlassCardView: View {
 
             if isArrangeMode {
                 Image(systemName: "line.3.horizontal")
-                    .font(.system(size: max(8.5, metrics.iconFontSize - 1), weight: .semibold))
+                    .font(.system(size: max(8.5, iconFontSize - 1), weight: .semibold))
                     .foregroundStyle(palette.secondaryForeground)
                     .help("Drag Card to reposition")
             }
 
             if appearance.showSecondaryStats {
-                headerBadge(metrics: metrics)
+                headerBadge(geometry: geometry, width: width, palette: palette)
             }
         }
-        .frame(height: metrics.headerHeight)
+        .frame(height: CGFloat(geometry.headerHeight))
     }
 
     @ViewBuilder
-    private func headerBadge(metrics: CardLayoutMetrics) -> some View {
+    private func headerBadge(
+        geometry: CardVisualGeometry,
+        width: CGFloat,
+        palette: CardPalette
+    ) -> some View {
         switch metric {
         case .cpu:
             let cores = sample.cpu.coreCount
             let label = cores > 0 ? "\(cores) \(cores == 1 ? "core" : "cores")" : "CPU"
-            statusPill(text: label, metrics: metrics, isMuted: false)
+            statusPill(text: label, geometry: geometry, width: width, palette: palette, isMuted: false)
 
         case .memory:
-            statusPill(text: sample.memory.pressure.label, metrics: metrics, isMuted: false)
+            statusPill(text: sample.memory.pressure.label, geometry: geometry, width: width, palette: palette, isMuted: false)
 
         case .gpu:
             if sample.gpu.isAvailable {
-                statusPill(text: "Active", metrics: metrics, isMuted: false)
+                statusPill(text: "Active", geometry: geometry, width: width, palette: palette, isMuted: false)
             } else {
-                statusPill(text: "N/A", metrics: metrics, isMuted: true)
+                statusPill(text: "N/A", geometry: geometry, width: width, palette: palette, isMuted: true)
             }
 
         case .power:
-            statusPill(text: sample.power.thermalLevel.label, metrics: metrics, isMuted: false)
+            statusPill(text: sample.power.thermalLevel.label, geometry: geometry, width: width, palette: palette, isMuted: false)
         }
     }
 
-    private func statusPill(text: String, metrics: CardLayoutMetrics, isMuted: Bool) -> some View {
-        Text(text)
-            .font(.system(size: metrics.badgeFontSize, weight: .semibold, design: .rounded))
+    private func statusPill(
+        text: String,
+        geometry: CardVisualGeometry,
+        width: CGFloat,
+        palette: CardPalette,
+        isMuted: Bool
+    ) -> some View {
+        let badgeFontSize = max(8.5, min(11.5, CGFloat(geometry.headerFontSize) * 0.78))
+
+        return Text(text)
+            .font(.system(size: badgeFontSize, weight: .semibold, design: .rounded))
             .monospacedDigit()
             .foregroundStyle(isMuted ? palette.secondaryForeground : palette.badgeForeground)
-            .padding(.horizontal, metrics.width < 190 ? 5 : 6.5)
+            .padding(.horizontal, width < 190 ? 5 : 6.5)
             .padding(.vertical, 1.5)
             .background(
                 Capsule(style: .continuous)
@@ -360,79 +460,64 @@ struct GlassCardView: View {
             .minimumScaleFactor(0.8)
     }
 
-    // MARK: - Ring & Detail Readouts
+    // MARK: - Gauge & Detail Readouts
 
-    @ViewBuilder
-    private func ringView(metrics: CardLayoutMetrics) -> some View {
+    private func metricReadout() -> MetricReadout {
         switch metric {
         case .cpu:
-            MetricRingView(
+            return MetricReadout(
                 progress: sample.cpu.totalUtilization,
                 valueText: "\(Int(sample.cpu.totalPercent.rounded()))%",
-                palette: palette,
-                diameter: metrics.ringDiameter,
-                lineWidth: metrics.ringLineWidth
+                isDimmed: false
             )
 
         case .memory:
-            MetricRingView(
+            return MetricReadout(
                 progress: sample.memory.utilization,
                 valueText: "\(Int(sample.memory.percent.rounded()))%",
-                palette: palette,
-                diameter: metrics.ringDiameter,
-                lineWidth: metrics.ringLineWidth
+                isDimmed: false
             )
 
         case .gpu:
             if sample.gpu.isAvailable {
-                MetricRingView(
+                return MetricReadout(
                     progress: sample.gpu.deviceUtilization,
                     valueText: "\(Int(sample.gpu.devicePercent.rounded()))%",
-                    palette: palette,
-                    diameter: metrics.ringDiameter,
-                    lineWidth: metrics.ringLineWidth
-                )
-            } else {
-                MetricRingView(
-                    progress: 0,
-                    valueText: "N/A",
-                    palette: palette,
-                    diameter: metrics.ringDiameter,
-                    lineWidth: metrics.ringLineWidth,
-                    isDimmed: true
+                    isDimmed: false
                 )
             }
+            return MetricReadout(progress: 0, valueText: "N/A", isDimmed: true)
 
         case .power:
             if let battery = sample.power.batteryPercent {
-                MetricRingView(
+                return MetricReadout(
                     progress: battery / 100.0,
                     valueText: "\(Int(battery.rounded()))%",
-                    palette: palette,
-                    diameter: metrics.ringDiameter,
-                    lineWidth: metrics.ringLineWidth
-                )
-            } else {
-                let thermal = sample.power.thermalLevel
-                MetricRingView(
-                    progress: thermal.normalizedLevel,
-                    valueText: Self.thermalRingLabel(thermal),
-                    palette: palette,
-                    diameter: metrics.ringDiameter,
-                    lineWidth: metrics.ringLineWidth
+                    isDimmed: false
                 )
             }
+            let thermal = sample.power.thermalLevel
+            return MetricReadout(
+                progress: thermal.normalizedLevel,
+                valueText: Self.thermalRingLabel(thermal),
+                isDimmed: false
+            )
         }
     }
 
     @ViewBuilder
-    private func primaryDetailLine(metrics: CardLayoutMetrics) -> some View {
+    private func primaryDetailLine(
+        geometry: CardVisualGeometry,
+        palette: CardPalette
+    ) -> some View {
+        let fontSize = CGFloat(geometry.primaryDetailFontSize)
+
         switch metric {
         case .cpu:
             let userPct = Int(sample.cpu.userPercent.rounded())
             let sysPct = Int(sample.cpu.systemPercent.rounded())
             Text("User \(userPct)% · Sys \(sysPct)%")
-                .font(.system(size: metrics.primaryDetailFontSize, weight: .medium, design: .rounded))
+                .font(.system(size: fontSize, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(palette.foreground)
                 .lineLimit(1)
@@ -440,7 +525,7 @@ struct GlassCardView: View {
 
         case .memory:
             Text("\(Self.formatOneDecimal(sample.memory.usedGB)) / \(Self.formatOneDecimal(sample.memory.totalGB)) GB")
-                .font(.system(size: metrics.primaryDetailFontSize, weight: .medium, design: .rounded))
+                .font(.system(size: fontSize, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(palette.foreground)
                 .lineLimit(1)
@@ -448,7 +533,7 @@ struct GlassCardView: View {
 
         case .gpu:
             Text(gpuPrimarySubtitle(sample.gpu))
-                .font(.system(size: metrics.primaryDetailFontSize, weight: .medium, design: .rounded))
+                .font(.system(size: fontSize, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(sample.gpu.isAvailable ? palette.foreground : palette.secondaryForeground)
                 .lineLimit(1)
@@ -457,11 +542,11 @@ struct GlassCardView: View {
         case .power:
             HStack(spacing: 4) {
                 Image(systemName: powerSourceSymbol(sample.power))
-                    .font(.system(size: max(8.5, metrics.primaryDetailFontSize - 1.5), weight: .semibold))
+                    .font(.system(size: max(8.5, fontSize - 1.5), weight: .semibold))
                     .foregroundStyle(palette.accent)
 
                 Text(powerPrimarySubtitle(sample.power))
-                    .font(.system(size: metrics.primaryDetailFontSize, weight: .medium, design: .rounded))
+                    .font(.system(size: fontSize, weight: .medium, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(palette.foreground)
                     .lineLimit(1)
@@ -471,19 +556,26 @@ struct GlassCardView: View {
     }
 
     @ViewBuilder
-    private func secondaryDetailLine(metrics: CardLayoutMetrics) -> some View {
+    private func secondaryDetailLine(
+        geometry: CardVisualGeometry,
+        width: CGFloat,
+        palette: CardPalette
+    ) -> some View {
+        let fontSize = CGFloat(geometry.secondaryDetailFontSize)
+        let useCompactMemoryBreakdown = width < 210
+
         switch metric {
         case .cpu:
             let idlePct = Int((sample.cpu.idleUtilization * 100.0).rounded())
             Text("Idle \(idlePct)%")
-                .font(.system(size: metrics.secondaryDetailFontSize, weight: .regular, design: .rounded))
+                .font(.system(size: fontSize, weight: .regular, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(palette.secondaryForeground)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
 
         case .memory:
-            let memoryBreakdown: String = if metrics.useCompactMemoryBreakdown {
+            let memoryBreakdown: String = if useCompactMemoryBreakdown {
                 "A \(Self.formatOneDecimal(sample.memory.activeGB)) · "
                     + "W \(Self.formatOneDecimal(sample.memory.wiredGB)) · "
                     + "C \(Self.formatOneDecimal(sample.memory.compressedGB))"
@@ -493,7 +585,7 @@ struct GlassCardView: View {
                     + "Cmp \(Self.formatOneDecimal(sample.memory.compressedGB)) GB"
             }
             Text(memoryBreakdown)
-                .font(.system(size: max(8.0, metrics.secondaryDetailFontSize - 0.5), weight: .regular, design: .rounded))
+                .font(.system(size: max(8.0, fontSize - 0.5), weight: .regular, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(palette.secondaryForeground)
                 .lineLimit(1)
@@ -503,14 +595,14 @@ struct GlassCardView: View {
             if sample.gpu.isAvailable {
                 let text = formattedGPUMemory(sample.gpu) ?? "IOAccelerator live"
                 Text(text)
-                    .font(.system(size: metrics.secondaryDetailFontSize, weight: .regular, design: .rounded))
+                    .font(.system(size: fontSize, weight: .regular, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(palette.secondaryForeground)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             } else {
                 Text("No GPU metrics exposed")
-                    .font(.system(size: metrics.secondaryDetailFontSize, weight: .regular, design: .rounded))
+                    .font(.system(size: fontSize, weight: .regular, design: .rounded))
                     .foregroundStyle(palette.secondaryForeground)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -518,7 +610,7 @@ struct GlassCardView: View {
 
         case .power:
             Text(powerSecondarySubtitle(sample.power))
-                .font(.system(size: metrics.secondaryDetailFontSize, weight: .regular, design: .rounded))
+                .font(.system(size: fontSize, weight: .regular, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(palette.secondaryForeground)
                 .lineLimit(1)
@@ -528,9 +620,13 @@ struct GlassCardView: View {
 
     // MARK: - Arrange Mode Overlay
 
-    private func arrangeModeOverlay(metrics: CardLayoutMetrics, liveSize: CardSize) -> some View {
-        let isSingleRow = metrics.width >= 312
-        let isUltraCompact = metrics.width < 208
+    private func arrangeModeOverlay(
+        width: CGFloat,
+        liveSize: CardSize,
+        palette: CardPalette
+    ) -> some View {
+        let isSingleRow = width >= 312
+        let isUltraCompact = width < 208
         let horizontalInset: CGFloat = isUltraCompact ? 6 : 8
         let bottomInset: CGFloat = isUltraCompact ? 5 : 7
         // Keep the bottom-right 16×16 drag-resize handle clear at every Card size.
@@ -548,25 +644,25 @@ struct GlassCardView: View {
             Group {
                 if isSingleRow {
                     HStack(spacing: 5) {
-                        coordinateBadge(liveSize: liveSize, compact: false)
+                        coordinateBadge(liveSize: liveSize, compact: false, palette: palette)
                         Spacer(minLength: 4)
-                        arrangeActionButtons(iconOnly: false)
+                        arrangeActionButtons(iconOnly: false, palette: palette)
                     }
                 } else {
                     VStack(spacing: isUltraCompact ? 3 : 4) {
                         if isUltraCompact {
-                            coordinateBadge(liveSize: liveSize, compact: true)
+                            coordinateBadge(liveSize: liveSize, compact: true, palette: palette)
                                 .frame(maxWidth: .infinity)
                         } else {
                             HStack(spacing: 4) {
-                                coordinateBadge()
+                                coordinateBadge(palette: palette)
                                 Spacer(minLength: 2)
-                                dimensionsBadge(liveSize: liveSize)
+                                dimensionsBadge(liveSize: liveSize, palette: palette)
                             }
                         }
 
                         HStack(spacing: 4) {
-                            arrangeActionButtons(iconOnly: isUltraCompact)
+                            arrangeActionButtons(iconOnly: isUltraCompact, palette: palette)
                         }
                         .frame(maxWidth: .infinity, alignment: .center)
                     }
@@ -589,7 +685,7 @@ struct GlassCardView: View {
     }
 
     @ViewBuilder
-    private func arrangeActionButtons(iconOnly: Bool) -> some View {
+    private func arrangeActionButtons(iconOnly: Bool, palette: CardPalette) -> some View {
         let buttonHeight: CGFloat = iconOnly ? 18 : 20
 
         Button {
@@ -668,7 +764,11 @@ struct GlassCardView: View {
         .help("Snap this Card to a saved Spot")
     }
 
-    private func coordinateBadge(liveSize: CardSize? = nil, compact: Bool = false) -> some View {
+    private func coordinateBadge(
+        liveSize: CardSize? = nil,
+        compact: Bool = false,
+        palette: CardPalette
+    ) -> some View {
         let formattedPoint = ScreenCoordinateConverter.formatCoordinates(screenPoint)
         let labelText = if let liveSize {
             "\(formattedPoint) · \(liveSize.formattedDimensions)"
@@ -705,7 +805,7 @@ struct GlassCardView: View {
         )
     }
 
-    private func dimensionsBadge(liveSize: CardSize) -> some View {
+    private func dimensionsBadge(liveSize: CardSize, palette: CardPalette) -> some View {
         Text(liveSize.formattedDimensions)
             .font(.system(size: 9.5, weight: .medium, design: .monospaced))
             .monospacedDigit()
