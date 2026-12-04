@@ -102,7 +102,7 @@ struct CardPalette: Equatable, Sendable {
     }
 }
 
-/// Iconography and neutral monochrome compatibility shims for each GlassPulse Metric Kind.
+/// SF Symbol iconography for each GlassPulse Metric Kind.
 extension MetricKind {
     var symbolName: String {
         switch self {
@@ -115,21 +115,6 @@ extension MetricKind {
         case .power:
             "bolt.fill"
         }
-    }
-
-    /// Neutral monochrome ink retained for existing Menu Bar call sites until updated.
-    var primaryAccentColor: Color {
-        Color.primary.opacity(0.86)
-    }
-
-    /// Neutral monochrome secondary ink retained for compatibility.
-    var secondaryAccentColor: Color {
-        Color.primary.opacity(0.62)
-    }
-
-    /// Flat neutral graphite pair retained for existing Menu Bar call sites until updated.
-    var gradientColors: [Color] {
-        [Color(white: 0.30), Color(white: 0.24)]
     }
 }
 
