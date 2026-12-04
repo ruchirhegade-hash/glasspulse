@@ -2,7 +2,7 @@ import AppKit
 import GlassPulseCore
 import SwiftUI
 
-/// Minimal frosted-glass floating banner displayed near the top of the primary display
+/// Minimal monochrome frosted-glass floating banner displayed near the top of the primary display
 /// while Arrange Mode is active, giving an obvious Done control and reliable Escape handling.
 @MainActor
 final class ArrangeModeBannerPanel: NSPanel {
@@ -118,7 +118,8 @@ final class ArrangeModeBannerController {
     }
 }
 
-/// Frosted-glass pill view rendered inside `ArrangeModeBannerPanel`.
+/// Pure monochrome frosted-glass pill view rendered inside `ArrangeModeBannerPanel`
+/// with zero color and zero glow.
 private struct ArrangeModeBannerView: View {
     let onDone: @MainActor () -> Void
 
@@ -134,8 +135,8 @@ private struct ArrangeModeBannerView: View {
 
             LinearGradient(
                 colors: [
-                    Color.white.opacity(0.12),
-                    Color.white.opacity(0.02),
+                    Color.white.opacity(0.08),
+                    Color.white.opacity(0.015),
                     Color.black.opacity(0.05),
                 ],
                 startPoint: .top,
@@ -146,25 +147,25 @@ private struct ArrangeModeBannerView: View {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.up.and.down.and.arrow.left.and.right")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(MetricKind.cpu.primaryAccentColor)
+                    .foregroundStyle(Color.white.opacity(0.86))
 
-                Text("Arrange Mode · Drag Cards to position")
+                Text("Arrange Mode · Drag or resize Cards")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.white.opacity(0.92))
                     .lineLimit(1)
 
                 Text("Esc")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.white.opacity(0.65))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2.5)
                     .background(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(Color.primary.opacity(0.09))
+                            .fill(Color.white.opacity(0.10))
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                            .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
                     )
 
                 Button {
@@ -172,22 +173,16 @@ private struct ArrangeModeBannerView: View {
                 } label: {
                     Text("Done")
                         .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color(white: 0.10))
                         .padding(.horizontal, 12)
                         .padding(.vertical, 4.5)
                         .background(
                             Capsule(style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: MetricKind.cpu.gradientColors,
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
+                                .fill(Color.white.opacity(0.90))
                         )
                         .overlay(
                             Capsule(style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.6)
+                                .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.5)
                         )
                 }
                 .buttonStyle(.plain)
@@ -202,18 +197,7 @@ private struct ArrangeModeBannerView: View {
         .clipShape(shape)
         .overlay {
             shape
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            MetricKind.cpu.primaryAccentColor.opacity(0.85),
-                            Color.white.opacity(0.45),
-                            MetricKind.cpu.secondaryAccentColor.opacity(0.70),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.0
-                )
+                .strokeBorder(Color.white.opacity(0.24), lineWidth: 1.0)
                 .allowsHitTesting(false)
         }
     }

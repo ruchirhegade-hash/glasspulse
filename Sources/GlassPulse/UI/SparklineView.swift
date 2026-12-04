@@ -1,32 +1,31 @@
 import GlassPulseCore
 import SwiftUI
 
-/// Smooth rolling 60-sample sparkline rendered with `Canvas`, featuring a soft area
-/// fill gradient underneath and a subtle peak dot on the newest sample.
+/// Smooth rolling 60-sample sparkline rendered with `Canvas`, using a flat glow-free
+/// monochrome or matte-tinted stroke, subtle flat area tint, and crisp newest-sample dot.
 /// Safely handles empty and single-sample arrays without division-by-zero or NaN coordinates.
 struct SparklineView: View {
     let values: [Double]
-    let colors: [Color]
+    let palette: CardPalette
     var capacity: Int = 60
 
     init(
         values: [Double],
-        metric: MetricKind,
+        palette: CardPalette = .monochrome,
         capacity: Int = 60
     ) {
         self.values = values
-        self.colors = metric.gradientColors
+        self.palette = palette
         self.capacity = max(capacity, 2)
     }
 
     init(
         values: [Double],
-        colors: [Color],
+        metric _: MetricKind,
+        palette: CardPalette = .monochrome,
         capacity: Int = 60
     ) {
-        self.values = values
-        self.colors = colors.isEmpty ? [.accentColor] : colors
-        self.capacity = max(capacity, 2)
+        self.init(values: values, palette: palette, capacity: capacity)
     }
 
     private var sanitizedValues: [Double] {
@@ -38,32 +37,35 @@ struct SparklineView: View {
 
     var body: some View {
         Canvas { context, size in
-            guard size.width > 2, size.height > 2 else { return }
+            guard size.width > 4, size.height > 4 else { return }
 
-            let topInset: CGFloat = 5
-            let bottomInset: CGFloat = 3
-            let horizontalInset: CGFloat = 4
+            let isCompact = size.height < 26
+            let topInset: CGFloat = isCompact ? 3 : 5
+            let bottomInset: CGFloat = isCompact ? 2 : 3
+            let horizontalInset: CGFloat = 3
             let usableWidth = max(size.width - horizontalInset * 2, 1)
             let usableHeight = max(size.height - topInset - bottomInset, 1)
             let baselineY = size.height - bottomInset
             let midY = topInset + usableHeight * 0.5
 
-            // Subtle reference hairlines (50% guide and baseline)
-            var guidePath = Path()
-            guidePath.move(to: CGPoint(x: horizontalInset, y: midY))
-            guidePath.addLine(to: CGPoint(x: size.width - horizontalInset, y: midY))
-            context.stroke(
-                guidePath,
-                with: .color(Color.primary.opacity(0.055)),
-                style: StrokeStyle(lineWidth: 0.5, dash: [2.5, 3.5])
-            )
+            // Subtle neutral reference hairlines (50% guide and baseline)
+            if !isCompact {
+                var guidePath = Path()
+                guidePath.move(to: CGPoint(x: horizontalInset, y: midY))
+                guidePath.addLine(to: CGPoint(x: size.width - horizontalInset, y: midY))
+                context.stroke(
+                    guidePath,
+                    with: .color(Color.white.opacity(0.06)),
+                    style: StrokeStyle(lineWidth: 0.5, dash: [2.5, 3.5])
+                )
+            }
 
             var baselinePath = Path()
             baselinePath.move(to: CGPoint(x: horizontalInset, y: baselineY))
             baselinePath.addLine(to: CGPoint(x: size.width - horizontalInset, y: baselineY))
             context.stroke(
                 baselinePath,
-                with: .color(Color.primary.opacity(0.08)),
+                with: .color(Color.white.opacity(0.10)),
                 lineWidth: 0.5
             )
 
@@ -80,13 +82,10 @@ struct SparklineView: View {
                 return CGPoint(x: x, y: y)
             }
 
-            let primaryColor = colors[0]
-            let secondaryColor = colors.last ?? primaryColor
-
             if points.count >= 2 {
                 let linePath = Self.smoothedPath(through: points)
 
-                // Area fill path closed cleanly to the baseline
+                // Flat subtle area fill closed cleanly to the baseline (zero glow, zero rainbow gradient)
                 var areaPath = linePath
                 if let last = points.last, let first = points.first {
                     areaPath.addLine(to: CGPoint(x: last.x, y: baselineY))
@@ -94,46 +93,23 @@ struct SparklineView: View {
                     areaPath.closeSubpath()
                 }
 
-                context.fill(
-                    areaPath,
-                    with: .linearGradient(
-                        Gradient(colors: [
-                            primaryColor.opacity(0.30),
-                            secondaryColor.opacity(0.10),
-                            secondaryColor.opacity(0.0),
-                        ]),
-                        startPoint: CGPoint(x: size.width * 0.5, y: topInset),
-                        endPoint: CGPoint(x: size.width * 0.5, y: baselineY)
-                    )
-                )
+                context.fill(areaPath, with: .color(palette.sparklineFill))
 
-                // Crisp gradient stroke
+                // Crisp flat matte stroke
                 context.stroke(
                     linePath,
-                    with: .linearGradient(
-                        Gradient(colors: colors),
-                        startPoint: CGPoint(x: horizontalInset, y: midY),
-                        endPoint: CGPoint(x: size.width - horizontalInset, y: midY)
-                    ),
-                    style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round)
+                    with: .color(palette.sparklineStroke),
+                    style: StrokeStyle(
+                        lineWidth: isCompact ? 1.25 : 1.5,
+                        lineCap: .round,
+                        lineJoin: .round
+                    )
                 )
             }
 
-            // Subtle peak dot on newest sample (works for both 1-point and multi-point series)
+            // Crisp dot on newest sample (zero glow halo)
             if let newest = points.last {
-                let haloRadius: CGFloat = 4.5
-                let haloRect = CGRect(
-                    x: newest.x - haloRadius,
-                    y: newest.y - haloRadius,
-                    width: haloRadius * 2,
-                    height: haloRadius * 2
-                )
-                context.fill(
-                    Path(ellipseIn: haloRect),
-                    with: .color(primaryColor.opacity(0.32))
-                )
-
-                let dotRadius: CGFloat = 2.1
+                let dotRadius: CGFloat = isCompact ? 1.6 : 2.0
                 let dotRect = CGRect(
                     x: newest.x - dotRadius,
                     y: newest.y - dotRadius,
@@ -142,12 +118,12 @@ struct SparklineView: View {
                 )
                 context.fill(
                     Path(ellipseIn: dotRect),
-                    with: .color(Color.white.opacity(0.95))
+                    with: .color(palette.sparklineDotFill)
                 )
                 context.stroke(
                     Path(ellipseIn: dotRect),
-                    with: .color(primaryColor),
-                    lineWidth: 1.0
+                    with: .color(palette.sparklineDotStroke),
+                    lineWidth: 0.9
                 )
             }
         }
