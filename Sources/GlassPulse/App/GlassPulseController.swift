@@ -190,6 +190,34 @@ final class GlassPulseController {
         notifyStateChanged()
     }
 
+    func setGaugeStyle(_ style: GlassPulseCore.GaugeStyle) {
+        deckStore.setGaugeStyle(style)
+        deck = deckStore.deck
+        syncAllPanels()
+        notifyStateChanged()
+    }
+
+    func setBackgroundOpacity(_ opacity: Double) {
+        deckStore.setBackgroundOpacity(opacity)
+        deck = deckStore.deck
+        syncAllPanels()
+        notifyStateChanged()
+    }
+
+    func setNumberScale(_ scale: Double) {
+        deckStore.setNumberScale(scale)
+        deck = deckStore.deck
+        syncAllPanels()
+        notifyStateChanged()
+    }
+
+    func setGaugeScale(_ scale: Double) {
+        deckStore.setGaugeScale(scale)
+        deck = deckStore.deck
+        syncAllPanels()
+        notifyStateChanged()
+    }
+
     func setShowGraphs(_ show: Bool) {
         deckStore.setShowGraphs(show)
         deck = deckStore.deck
@@ -397,6 +425,18 @@ final class GlassPulseController {
             onSetColorTheme: { [weak self] theme in
                 self?.setColorTheme(theme)
             },
+            onSetGaugeStyle: { [weak self] style in
+                self?.setGaugeStyle(style)
+            },
+            onSetBackgroundOpacity: { [weak self] opacity in
+                self?.setBackgroundOpacity(opacity)
+            },
+            onSetNumberScale: { [weak self] scale in
+                self?.setNumberScale(scale)
+            },
+            onSetGaugeScale: { [weak self] scale in
+                self?.setGaugeScale(scale)
+            },
             onSetShowGraphs: { [weak self] show in
                 self?.setShowGraphs(show)
             },
@@ -513,9 +553,11 @@ final class GlassPulseController {
             initialOrigin: appKitOrigin,
             initialSize: appKitSize
         )
+        let geometry = CardVisualGeometry.solve(for: displaySize, appearance: deck.appearance)
         panelController.applyPresentationMode(
             isArrangeMode: isArrangeMode,
-            floatOnTop: deck.floatOnTop
+            floatOnTop: deck.floatOnTop,
+            shouldShowShadow: geometry.shouldShowWindowShadow
         )
 
         if !isInteractivelyEditing {

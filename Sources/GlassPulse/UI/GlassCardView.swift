@@ -320,8 +320,8 @@ struct GlassCardView: View {
                 )
             } else {
                 ZStack {
-                    Color.black.opacity(0.28 * geometry.backdropOpacity)
-                    Color.white.opacity(0.11 * geometry.backdropOpacity)
+                    Color.black.opacity(0.44 * geometry.backdropOpacity)
+                    Color.white.opacity(0.08 * geometry.backdropOpacity)
                 }
                 .allowsHitTesting(false)
             }

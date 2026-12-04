@@ -783,7 +783,8 @@ struct SettingsView: View {
                         isArrangeMode: false,
                         spots: deck.spots,
                         appearance: livePreviewAppearance,
-                        cardSize: previewSize
+                        cardSize: previewSize,
+                        usesSystemVibrancy: false
                     )
                     .frame(width: cardWidth, height: cardHeight)
                     .scaleEffect(fitScale)
