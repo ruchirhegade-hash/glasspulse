@@ -29,8 +29,24 @@ A saved, named **Screen Point** (with its display identifier) that any **Card** 
 _Avoid_: Bookmark, anchor, preset slot
 
 **Deck**:
-The persisted user configuration recording which **Cards** are visible, each **Card**'s **Screen Point**, whether **Float on Top** is enabled, and the list of saved **Spots**.
+The persisted user configuration recording which **Cards** are visible, each **Card**'s **Screen Point** and size, **Appearance**, whether **Float on Top** is enabled, and the list of saved **Spots**.
 _Avoid_: Config, settings, state blob
+
+**Appearance**:
+The **Deck** visual configuration controlling the **Color Theme** (defaulting to pure monochrome with zero glow), whether sparkline graphs are shown, and whether secondary detail stats are shown.
+_Avoid_: Skin, style bag, theme config
+
+**Color Theme**:
+The flat, glow-free monochrome or user-chosen tint applied to **Cards** (default: monochrome).
+_Avoid_: Neon accent, glow theme
+
+**Settings Window**:
+The standalone native macOS application window exposing all **Menu Bar** controls plus **Appearance**, **Card** sizing, and **Supervisor** (Launch at Login / Keep Alive) settings.
+_Avoid_: Preferences dialog, control panel
+
+**Supervisor**:
+The optional macOS LaunchAgent (`com.glasspulse.app`) that keeps GlassPulse running and auto-starts it at login.
+_Avoid_: Daemon helper, background watchdog
 
 **Float on Top**:
 A **Deck** display preference that elevates locked **Cards** above normal application windows instead of pinning them just above the desktop wallpaper.
