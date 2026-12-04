@@ -4,30 +4,47 @@ import Observation
 import SwiftUI
 
 /// Main-actor application coordinator owning live telemetry polling, Deck persistence,
-/// Arrange Mode state, and the lifecycle of all desktop Card panels.
+/// Arrange Mode state, the Settings Window, the LaunchAgent Supervisor, and all desktop Card panels.
 @MainActor
 @Observable
 final class GlassPulseController {
     private let telemetryEngine: TelemetryEngine
     private let deckStore: DeckStore
+    private let supervisorManager: SupervisorManager
 
     private(set) var deck: Deck
     private(set) var isArrangeMode: Bool = false
     private(set) var snapshot: TelemetrySnapshot
     private(set) var hasReceivedLiveSample: Bool = false
+    private(set) var supervisorStatus: SupervisorStatus
+    private(set) var supervisorError: String?
 
-    /// Live top-left Screen Points tracked mid-drag so coordinate badges update smoothly
+    /// Live top-left Screen Points tracked mid-drag or mid-resize so coordinate badges update smoothly
     /// without writing to disk on every pixel moved.
-    private(set) var liveDragPoints: [MetricKind: ScreenPoint] = [:]
+    private(set) var activeDragPoints: [MetricKind: ScreenPoint] = [:]
 
-    /// Fired whenever telemetry or Deck/Arrange state changes so the Menu Bar updates.
+    /// Live Card dimensions tracked mid-resize so size badges and layouts update smoothly
+    /// without writing to disk on every pixel resized.
+    private(set) var activeResizeSizes: [MetricKind: CardSize] = [:]
+
+    /// Fired whenever telemetry, Deck, Arrange Mode, or Supervisor state changes so the Menu Bar updates.
     @ObservationIgnored
     var onStatusChanged: (() -> Void)?
+
+    /// Fired before opening the Settings Window when the Menu Bar popover should close cleanly.
+    @ObservationIgnored
+    var onRequestClosePopover: (() -> Void)?
+
+    /// Optional quit hook used by the Settings Window footer action.
+    @ObservationIgnored
+    var onQuit: (() -> Void)?
 
     @ObservationIgnored
     private var cardControllers: [MetricKind: DesktopCardWindowController] = [:]
     @ObservationIgnored
     private var arrangeModeBannerController: ArrangeModeBannerController?
+    @ObservationIgnored
+    private var settingsWindowController: SettingsWindowController?
     @ObservationIgnored
     private var telemetryTask: Task<Void, Never>?
     @ObservationIgnored
@@ -39,20 +56,27 @@ final class GlassPulseController {
 
     init(
         telemetryEngine: TelemetryEngine = TelemetryEngine(),
-        deckStore: DeckStore? = nil
+        deckStore: DeckStore? = nil,
+        supervisorManager: SupervisorManager = SupervisorManager(),
+        onQuit: (@MainActor () -> Void)? = nil
     ) {
         let resolvedStore = deckStore ?? DeckStore(defaultDisplayID: Self.primaryDisplayID())
         self.telemetryEngine = telemetryEngine
         self.deckStore = resolvedStore
+        self.supervisorManager = supervisorManager
+        self.onQuit = onQuit
         self.deck = resolvedStore.deck
         self.snapshot = Self.placeholderSnapshot()
+        self.supervisorStatus = supervisorManager.status()
     }
 
     // MARK: - Lifecycle
 
     func start() {
         registerScreenObserver()
+        supervisorStatus = supervisorManager.status()
         syncAllPanels()
+        syncSettingsWindow()
         startTelemetryPolling()
     }
 
@@ -62,6 +86,10 @@ final class GlassPulseController {
         removeEscapeKeyMonitors()
         arrangeModeBannerController?.close()
         arrangeModeBannerController = nil
+        settingsWindowController?.close()
+        settingsWindowController = nil
+        activeDragPoints.removeAll()
+        activeResizeSizes.removeAll()
 
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
@@ -97,10 +125,17 @@ final class GlassPulseController {
     }
 
     func screenPoint(for metric: MetricKind) -> ScreenPoint {
-        if let livePoint = liveDragPoints[metric] {
-            return livePoint
+        if let activePoint = activeDragPoints[metric] {
+            return activePoint
         }
         return deck.cards[metric]?.point ?? deckStore.cardLayout(for: metric).point
+    }
+
+    func cardSize(for metric: MetricKind) -> CardSize {
+        if let activeSize = activeResizeSizes[metric] {
+            return activeSize
+        }
+        return (deck.cards[metric]?.size ?? deckStore.cardLayout(for: metric).size).clamped()
     }
 
     func isCardVisible(_ metric: MetricKind) -> Bool {
@@ -112,7 +147,8 @@ final class GlassPulseController {
     func setArrangeMode(_ active: Bool) {
         guard isArrangeMode != active else { return }
         isArrangeMode = active
-        liveDragPoints.removeAll()
+        activeDragPoints.removeAll()
+        activeResizeSizes.removeAll()
 
         if active {
             installEscapeKeyMonitors()
@@ -124,7 +160,7 @@ final class GlassPulseController {
             syncAllPanels()
         }
 
-        onStatusChanged?()
+        notifyStateChanged()
     }
 
     func toggleArrangeMode() {
@@ -135,15 +171,89 @@ final class GlassPulseController {
         deckStore.setFloatOnTop(enabled)
         deck = deckStore.deck
         syncAllPanels()
-        onStatusChanged?()
+        notifyStateChanged()
     }
 
     func setCardVisible(_ metric: MetricKind, isVisible: Bool) {
         deckStore.setCardVisible(metric, isVisible: isVisible)
         deck = deckStore.deck
-        liveDragPoints.removeValue(forKey: metric)
+        activeDragPoints.removeValue(forKey: metric)
+        activeResizeSizes.removeValue(forKey: metric)
         syncPanel(for: metric)
-        onStatusChanged?()
+        notifyStateChanged()
+    }
+
+    func setColorTheme(_ theme: CardColorTheme) {
+        deckStore.setColorTheme(theme)
+        deck = deckStore.deck
+        syncAllCardContents()
+        notifyStateChanged()
+    }
+
+    func setShowGraphs(_ show: Bool) {
+        deckStore.setShowGraphs(show)
+        deck = deckStore.deck
+        syncAllCardContents()
+        notifyStateChanged()
+    }
+
+    func setShowSecondaryStats(_ show: Bool) {
+        deckStore.setShowSecondaryStats(show)
+        deck = deckStore.deck
+        syncAllCardContents()
+        notifyStateChanged()
+    }
+
+    func resizeCard(_ metric: MetricKind, to size: CardSize) {
+        let layout = deck.cards[metric] ?? deckStore.cardLayout(for: metric)
+        let bounds = resolvedBounds(for: layout.point.displayID)
+        activeDragPoints.removeValue(forKey: metric)
+        activeResizeSizes.removeValue(forKey: metric)
+        deckStore.resizeCard(metric, to: size, bounds: bounds)
+        deck = deckStore.deck
+        syncPanel(for: metric)
+        notifyStateChanged()
+    }
+
+    func resizeAllCards(to size: CardSize) {
+        activeDragPoints.removeAll()
+        activeResizeSizes.removeAll()
+        deckStore.resizeAllCards(to: size) { [weak self] displayID in
+            self?.resolvedBounds(for: displayID)
+        }
+        deck = deckStore.deck
+        syncAllPanels()
+        notifyStateChanged()
+    }
+
+    func openSettingsWindow(closePopover: Bool = true) {
+        if closePopover {
+            onRequestClosePopover?()
+        }
+        supervisorStatus = supervisorManager.status()
+        let windowController = ensureSettingsWindowController()
+        windowController.update(snapshot: makeSettingsSnapshot())
+        windowController.open()
+    }
+
+    func setSupervisorEnabled(_ enabled: Bool) {
+        supervisorError = nil
+        do {
+            if enabled {
+                let rawPath = Bundle.main.executablePath ?? CommandLine.arguments.first ?? ""
+                let trimmedPath = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                let executablePath = trimmedPath.isEmpty
+                    ? ""
+                    : URL(fileURLWithPath: trimmedPath).standardizedFileURL.path
+                try supervisorManager.enable(executablePath: executablePath)
+            } else {
+                try supervisorManager.disable()
+            }
+        } catch {
+            supervisorError = error.localizedDescription
+        }
+        supervisorStatus = supervisorManager.status()
+        notifyStateChanged()
     }
 
     func copyCoordinates(for metric: MetricKind) {
@@ -156,12 +266,13 @@ final class GlassPulseController {
     @discardableResult
     func saveSpot(for metric: MetricKind) -> Spot {
         let currentPoint = screenPoint(for: metric)
+        let currentSize = cardSize(for: metric)
         let bounds = resolvedBounds(for: currentPoint.displayID)
-        let clamped = ScreenCoordinateConverter.clamp(currentPoint, cardSize: .standard, in: bounds)
+        let clamped = ScreenCoordinateConverter.clamp(currentPoint, cardSize: currentSize, in: bounds)
         let spot = deckStore.saveSpot(at: clamped)
         deck = deckStore.deck
         syncAllCardContents()
-        onStatusChanged?()
+        notifyStateChanged()
         return spot
     }
 
@@ -169,7 +280,7 @@ final class GlassPulseController {
         deckStore.deleteSpot(id: id)
         deck = deckStore.deck
         syncAllCardContents()
-        onStatusChanged?()
+        notifyStateChanged()
     }
 
     func snapCard(_ metric: MetricKind, toSpotID spotID: UUID) {
@@ -179,14 +290,15 @@ final class GlassPulseController {
         }
 
         let currentLayout = deck.cards[metric] ?? deckStore.cardLayout(for: metric)
+        let currentSize = currentLayout.size.clamped()
         let currentBounds = resolvedBounds(for: currentLayout.point.displayID)
         let normalizedCurrent = ScreenCoordinateConverter.clamp(
             currentLayout.point,
-            cardSize: .standard,
+            cardSize: currentSize,
             in: currentBounds
         )
         if normalizedCurrent != currentLayout.point {
-            deckStore.moveCard(metric, to: normalizedCurrent, bounds: currentBounds, cardSize: .standard)
+            deckStore.moveCard(metric, to: normalizedCurrent, bounds: currentBounds, cardSize: currentSize)
             deck = deckStore.deck
         }
 
@@ -198,20 +310,31 @@ final class GlassPulseController {
             metric,
             toSpotID: spotID,
             targetBounds: targetBounds,
-            cardSize: .standard
+            sourceBounds: currentBounds,
+            cardSize: currentSize
         )
-        liveDragPoints.removeAll()
+        activeDragPoints.removeAll()
+        activeResizeSizes.removeAll()
         deck = deckStore.deck
         syncAllPanels()
-        onStatusChanged?()
+        notifyStateChanged()
     }
 
     func resetLayout() {
         deckStore.resetLayout(displayID: Self.primaryDisplayID())
-        liveDragPoints.removeAll()
+        activeDragPoints.removeAll()
+        activeResizeSizes.removeAll()
         deck = deckStore.deck
         syncAllPanels()
-        onStatusChanged?()
+        notifyStateChanged()
+    }
+
+    private func quitApplication() {
+        if let onQuit {
+            onQuit()
+        } else {
+            NSApplication.shared.terminate(nil)
+        }
     }
 
     // MARK: - Telemetry Polling
@@ -251,6 +374,97 @@ final class GlassPulseController {
         snapshot = newSnapshot
         hasReceivedLiveSample = true
         syncAllCardContents()
+        notifyStateChanged()
+    }
+
+    // MARK: - Settings Window Synchronization
+
+    private func ensureSettingsWindowController() -> SettingsWindowController {
+        if let existing = settingsWindowController {
+            return existing
+        }
+
+        let actions = SettingsActions(
+            onToggleArrangeMode: { [weak self] in
+                self?.toggleArrangeMode()
+            },
+            onSetFloatOnTop: { [weak self] enabled in
+                self?.setFloatOnTop(enabled)
+            },
+            onSetCardVisible: { [weak self] metric, isVisible in
+                self?.setCardVisible(metric, isVisible: isVisible)
+            },
+            onSetColorTheme: { [weak self] theme in
+                self?.setColorTheme(theme)
+            },
+            onSetShowGraphs: { [weak self] show in
+                self?.setShowGraphs(show)
+            },
+            onSetShowSecondaryStats: { [weak self] show in
+                self?.setShowSecondaryStats(show)
+            },
+            onResizeAllCards: { [weak self] size in
+                self?.resizeAllCards(to: size)
+            },
+            onResizeCard: { [weak self] metric, size in
+                self?.resizeCard(metric, to: size)
+            },
+            onSnapCardToSpot: { [weak self] metric, spotID in
+                self?.snapCard(metric, toSpotID: spotID)
+            },
+            onDeleteSpot: { [weak self] spotID in
+                self?.deleteSpot(id: spotID)
+            },
+            onSetSupervisorEnabled: { [weak self] enabled in
+                self?.setSupervisorEnabled(enabled)
+            },
+            onResetLayout: { [weak self] in
+                self?.resetLayout()
+            },
+            onQuit: { [weak self] in
+                self?.quitApplication()
+            }
+        )
+
+        let created = SettingsWindowController(
+            initialSnapshot: makeSettingsSnapshot(),
+            actions: actions
+        )
+        settingsWindowController = created
+        return created
+    }
+
+    private func makeSettingsSnapshot() -> SettingsSnapshot {
+        var displayDeck = deck
+        if !activeDragPoints.isEmpty || !activeResizeSizes.isEmpty {
+            for metric in MetricKind.allCases {
+                guard var layout = displayDeck.cards[metric] else { continue }
+                if let livePoint = activeDragPoints[metric] {
+                    layout.point = livePoint
+                }
+                if let liveSize = activeResizeSizes[metric] {
+                    layout.size = liveSize
+                }
+                displayDeck.cards[metric] = layout
+            }
+        }
+
+        return SettingsSnapshot(
+            deck: displayDeck,
+            sample: snapshot.sample,
+            hasReceivedLiveSample: hasReceivedLiveSample,
+            isArrangeMode: isArrangeMode,
+            supervisorStatus: supervisorStatus,
+            supervisorError: supervisorError
+        )
+    }
+
+    private func syncSettingsWindow() {
+        settingsWindowController?.update(snapshot: makeSettingsSnapshot())
+    }
+
+    private func notifyStateChanged() {
+        syncSettingsWindow()
         onStatusChanged?()
     }
 
@@ -272,33 +486,40 @@ final class GlassPulseController {
             return
         }
 
+        let isInteractivelyEditing = activeDragPoints[metric] != nil || activeResizeSizes[metric] != nil
+        let displaySize = cardSize(for: metric)
         let bounds = resolvedBounds(for: layout.point.displayID)
         let normalizedPoint = ScreenCoordinateConverter.clamp(
             layout.point,
-            cardSize: .standard,
+            cardSize: displaySize,
             in: bounds
         )
-        if liveDragPoints[metric] == nil, normalizedPoint != layout.point {
-            deckStore.moveCard(metric, to: normalizedPoint, bounds: bounds, cardSize: .standard)
+        if !isInteractivelyEditing, normalizedPoint != layout.point {
+            deckStore.moveCard(metric, to: normalizedPoint, bounds: bounds, cardSize: displaySize)
             deck = deckStore.deck
             layout = deck.cards[metric] ?? layout
         }
 
         let origin = ScreenCoordinateConverter.appKitOrigin(
             for: layout.point,
-            cardSize: .standard,
+            cardSize: displaySize,
             in: bounds
         )
         let appKitOrigin = NSPoint(x: origin.x, y: origin.y)
+        let appKitSize = NSSize(width: displaySize.width, height: displaySize.height)
 
-        let panelController = ensurePanelController(for: metric, initialOrigin: appKitOrigin)
+        let panelController = ensurePanelController(
+            for: metric,
+            initialOrigin: appKitOrigin,
+            initialSize: appKitSize
+        )
         panelController.applyPresentationMode(
             isArrangeMode: isArrangeMode,
             floatOnTop: deck.floatOnTop
         )
 
-        if liveDragPoints[metric] == nil {
-            panelController.setFrameOriginProgrammatically(appKitOrigin)
+        if !isInteractivelyEditing {
+            panelController.setFrameProgrammatically(origin: appKitOrigin, size: appKitSize)
         }
 
         updateCardContent(for: metric)
@@ -320,7 +541,8 @@ final class GlassPulseController {
 
     private func ensurePanelController(
         for metric: MetricKind,
-        initialOrigin: NSPoint
+        initialOrigin: NSPoint,
+        initialSize: NSSize
     ) -> DesktopCardWindowController {
         if let existing = cardControllers[metric] {
             return existing
@@ -329,6 +551,7 @@ final class GlassPulseController {
         let controller = DesktopCardWindowController(
             metric: metric,
             initialOrigin: initialOrigin,
+            initialSize: initialSize,
             rootView: makeCardView(for: metric)
         )
         controller.onFrameDragged = { [weak self] origin, reportedScreen in
@@ -336,6 +559,12 @@ final class GlassPulseController {
         }
         controller.onFrameDragEnded = { [weak self] origin, reportedScreen in
             self?.handleCardDragEnded(metric: metric, origin: origin, reportedScreen: reportedScreen)
+        }
+        controller.onFrameResized = { [weak self] frame, reportedScreen in
+            self?.handleCardResized(metric: metric, frame: frame, reportedScreen: reportedScreen)
+        }
+        controller.onFrameResizeEnded = { [weak self] frame, reportedScreen in
+            self?.handleCardResizeEnded(metric: metric, frame: frame, reportedScreen: reportedScreen)
         }
         controller.onEscapePressed = { [weak self] in
             self?.setArrangeMode(false)
@@ -364,28 +593,32 @@ final class GlassPulseController {
             screenPoint: screenPoint(for: metric),
             isArrangeMode: isArrangeMode,
             spots: deck.spots,
-            actions: actions
+            actions: actions,
+            appearance: deck.appearance,
+            cardSize: cardSize(for: metric)
         )
     }
 
-    // MARK: - Interactive Drag Handling
+    // MARK: - Interactive Drag & Resize Handling
 
     private func handleCardDragged(
         metric: MetricKind,
         origin: NSPoint,
         reportedScreen: NSScreen?
     ) {
-        let bounds = boundsForDrag(origin: origin, reportedScreen: reportedScreen)
+        let size = cardSize(for: metric)
+        let bounds = boundsForFrame(origin: origin, size: size, reportedScreen: reportedScreen)
         let clampedPoint = ScreenCoordinateConverter.screenPoint(
-            fromAppKitOriginX: origin.x,
-            originY: origin.y,
-            cardSize: .standard,
+            fromAppKitOriginX: Double(origin.x),
+            originY: Double(origin.y),
+            cardSize: size,
             in: bounds
         )
 
-        guard liveDragPoints[metric] != clampedPoint else { return }
-        liveDragPoints[metric] = clampedPoint
+        guard activeDragPoints[metric] != clampedPoint else { return }
+        activeDragPoints[metric] = clampedPoint
         updateCardContent(for: metric)
+        syncSettingsWindow()
     }
 
     private func handleCardDragEnded(
@@ -393,28 +626,87 @@ final class GlassPulseController {
         origin: NSPoint,
         reportedScreen: NSScreen?
     ) {
-        let bounds = boundsForDrag(origin: origin, reportedScreen: reportedScreen)
+        let size = cardSize(for: metric)
+        let bounds = boundsForFrame(origin: origin, size: size, reportedScreen: reportedScreen)
         let clampedPoint = ScreenCoordinateConverter.screenPoint(
-            fromAppKitOriginX: origin.x,
-            originY: origin.y,
-            cardSize: .standard,
+            fromAppKitOriginX: Double(origin.x),
+            originY: Double(origin.y),
+            cardSize: size,
             in: bounds
         )
 
-        liveDragPoints.removeValue(forKey: metric)
-        deckStore.moveCard(metric, to: clampedPoint, bounds: bounds, cardSize: .standard)
+        activeDragPoints.removeValue(forKey: metric)
+        deckStore.moveCard(metric, to: clampedPoint, bounds: bounds, cardSize: size)
         deck = deckStore.deck
 
         let clampedOrigin = ScreenCoordinateConverter.appKitOrigin(
             for: clampedPoint,
-            cardSize: .standard,
+            cardSize: size,
             in: bounds
         )
-        cardControllers[metric]?.setFrameOriginProgrammatically(
-            NSPoint(x: clampedOrigin.x, y: clampedOrigin.y)
+        cardControllers[metric]?.setFrameProgrammatically(
+            origin: NSPoint(x: clampedOrigin.x, y: clampedOrigin.y),
+            size: NSSize(width: size.width, height: size.height)
         )
         updateCardContent(for: metric)
-        onStatusChanged?()
+        notifyStateChanged()
+    }
+
+    private func handleCardResized(
+        metric: MetricKind,
+        frame: NSRect,
+        reportedScreen: NSScreen?
+    ) {
+        let clampedSize = CardSize(width: Double(frame.width), height: Double(frame.height)).clamped()
+        let bounds = boundsForFrame(origin: frame.origin, size: clampedSize, reportedScreen: reportedScreen)
+        let clampedPoint = ScreenCoordinateConverter.screenPoint(
+            fromAppKitOriginX: Double(frame.origin.x),
+            originY: Double(frame.origin.y),
+            cardSize: clampedSize,
+            in: bounds
+        )
+
+        guard activeResizeSizes[metric] != clampedSize || activeDragPoints[metric] != clampedPoint else {
+            return
+        }
+        activeResizeSizes[metric] = clampedSize
+        activeDragPoints[metric] = clampedPoint
+        updateCardContent(for: metric)
+        syncSettingsWindow()
+    }
+
+    private func handleCardResizeEnded(
+        metric: MetricKind,
+        frame: NSRect,
+        reportedScreen: NSScreen?
+    ) {
+        let clampedSize = CardSize(width: Double(frame.width), height: Double(frame.height)).clamped()
+        let bounds = boundsForFrame(origin: frame.origin, size: clampedSize, reportedScreen: reportedScreen)
+        let clampedPoint = ScreenCoordinateConverter.screenPoint(
+            fromAppKitOriginX: Double(frame.origin.x),
+            originY: Double(frame.origin.y),
+            cardSize: clampedSize,
+            in: bounds
+        )
+
+        activeResizeSizes.removeValue(forKey: metric)
+        activeDragPoints.removeValue(forKey: metric)
+
+        deckStore.resizeCard(metric, to: clampedSize, bounds: bounds)
+        deckStore.moveCard(metric, to: clampedPoint, bounds: bounds, cardSize: clampedSize)
+        deck = deckStore.deck
+
+        let clampedOrigin = ScreenCoordinateConverter.appKitOrigin(
+            for: clampedPoint,
+            cardSize: clampedSize,
+            in: bounds
+        )
+        cardControllers[metric]?.setFrameProgrammatically(
+            origin: NSPoint(x: clampedOrigin.x, y: clampedOrigin.y),
+            size: NSSize(width: clampedSize.width, height: clampedSize.height)
+        )
+        updateCardContent(for: metric)
+        notifyStateChanged()
     }
 
     // MARK: - Display Mapping & Observers
@@ -428,6 +720,7 @@ final class GlassPulseController {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.syncAllPanels()
+                self?.syncSettingsWindow()
             }
         }
     }
@@ -522,10 +815,14 @@ final class GlassPulseController {
         )
     }
 
-    private func boundsForDrag(origin: NSPoint, reportedScreen: NSScreen?) -> DisplayBounds {
+    private func boundsForFrame(
+        origin: NSPoint,
+        size: CardSize,
+        reportedScreen: NSScreen?
+    ) -> DisplayBounds {
         let center = NSPoint(
-            x: origin.x + CardMetrics.width * 0.5,
-            y: origin.y + CardMetrics.height * 0.5
+            x: origin.x + CGFloat(size.width) * 0.5,
+            y: origin.y + CGFloat(size.height) * 0.5
         )
         if let containingScreen = NSScreen.screens.first(where: { $0.frame.contains(center) }) {
             return Self.displayBounds(for: containingScreen)

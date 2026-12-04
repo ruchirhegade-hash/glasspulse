@@ -4,11 +4,11 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `CardColorTheme` defaults to `.monochrome` and supports flat opt-in presets plus custom hex strings (with hex validation/normalization)
-- [ ] `AppearanceSettings` includes `colorTheme`, `showGraphs`, and `showSecondaryStats`, persisted on `Deck` with backward-compatible decoding for existing v1 `deck.json` files
-- [ ] `CardSize` defines `minSize` (`156 × 84`), `maxSize` (`420 × 280`), presets (`compact`, `standard`, `large`), and clamping; `CardLayout` stores per-Card `size` (backward-compatible decoding defaulting to `.standard`)
-- [ ] `DeckStore` supports `setColorTheme`, `setShowGraphs`, `setShowSecondaryStats`, `resizeCard` (clamping both size and position inside `DisplayBounds`), and `resizeAllCards`, persisting atomically
-- [ ] `SupervisorManager` generates valid `LaunchAgent` XML plists (`com.glasspulse.app`, `RunAtLoad`, `KeepAlive`) and installs/uninstalls/checks status against an injectable directory & command runner seam
-- [ ] TDD tests in `GlassPulseCoreTests` verify all new behaviors and pass cleanly under `swift test`
+- [x] `CardColorTheme` defaults to `.monochrome` and supports flat opt-in presets plus custom hex strings (with hex validation/normalization)
+- [x] `AppearanceSettings` includes `colorTheme`, `showGraphs`, and `showSecondaryStats`, persisted on `Deck` with backward-compatible decoding for existing v1 `deck.json` files
+- [x] `CardSize` defines `minSize` (`156 × 84`), `maxSize` (`420 × 280`), presets (`compact`, `standard`, `large`), and clamping; `CardLayout` stores per-Card `size` (backward-compatible decoding defaulting to `.standard`)
+- [x] `DeckStore` supports `setColorTheme`, `setShowGraphs`, `setShowSecondaryStats`, `resizeCard` (clamping both size and position inside `DisplayBounds`), and `resizeAllCards`, persisting atomically
+- [x] `SupervisorManager` generates valid `LaunchAgent` XML plists (`com.glasspulse.app`, `RunAtLoad`, `KeepAlive`) and installs/uninstalls/checks status against an injectable directory & command runner seam
+- [x] TDD tests in `GlassPulseCoreTests` verify all new behaviors and pass cleanly under `swift test`

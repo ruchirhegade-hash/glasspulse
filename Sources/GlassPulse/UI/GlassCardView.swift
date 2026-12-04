@@ -1,7 +1,7 @@
 import GlassPulseCore
 import SwiftUI
 
-/// Fixed geometry constants shared by frosted-glass Cards and their desktop panel hosts.
+/// Default geometry constants shared by frosted-glass Cards and their desktop panel hosts.
 enum CardMetrics {
     static let width: CGFloat = CGFloat(CardSize.standard.width)
     static let height: CGFloat = CGFloat(CardSize.standard.height)
@@ -26,8 +26,104 @@ struct CardActionHandlers: Sendable {
     }
 }
 
+/// Responsive layout metrics computed from a Card's live dimensions and Appearance settings.
+private struct CardLayoutMetrics {
+    let width: CGFloat
+    let height: CGFloat
+    let cornerRadius: CGFloat
+    let horizontalPadding: CGFloat
+    let verticalPadding: CGFloat
+    let headerHeight: CGFloat
+    let headerSpacing: CGFloat
+    let sectionGap: CGFloat
+    let iconFontSize: CGFloat
+    let titleFontSize: CGFloat
+    let badgeFontSize: CGFloat
+    let primaryDetailFontSize: CGFloat
+    let secondaryDetailFontSize: CGFloat
+    let ringDiameter: CGFloat
+    let ringLineWidth: CGFloat
+    let middleHorizontalSpacing: CGFloat
+    let useShortTitle: Bool
+    let useCompactMemoryBreakdown: Bool
+
+    init(width: CGFloat, height: CGFloat, appearance: AppearanceSettings) {
+        self.width = width
+        self.height = height
+
+        let minW = CGFloat(CardSize.minimum.width)
+        let maxW = CGFloat(CardSize.maximum.width)
+        let minH = CGFloat(CardSize.minimum.height)
+        let maxH = CGFloat(CardSize.maximum.height)
+
+        let wRatio = Self.clamp01((width - minW) / max(1, maxW - minW))
+        let hRatio = Self.clamp01((height - minH) / max(1, maxH - minH))
+        let scale = 0.45 * wRatio + 0.55 * hRatio
+        let minRatio = min(wRatio, hRatio)
+
+        self.cornerRadius = Self.lerp(13, 22, minRatio)
+        self.horizontalPadding = Self.lerp(8, 18, wRatio)
+        self.verticalPadding = Self.lerp(6, 15, hRatio)
+        self.headerHeight = Self.lerp(14, 24, hRatio)
+        self.headerSpacing = Self.lerp(4, 7, wRatio)
+        self.sectionGap = Self.lerp(3, 10, hRatio)
+
+        self.iconFontSize = Self.lerp(9.0, 13.5, scale)
+        self.titleFontSize = Self.lerp(10.0, 15.0, scale)
+        self.badgeFontSize = Self.lerp(8.5, 11.5, scale)
+        self.primaryDetailFontSize = Self.lerp(9.5, 14.5, scale)
+        self.secondaryDetailFontSize = Self.lerp(8.5, 12.5, scale)
+        self.middleHorizontalSpacing = Self.lerp(7, 15, wRatio)
+
+        self.useShortTitle = width < 194
+        self.useCompactMemoryBreakdown = width < 210
+
+        let innerHeight = max(24, height - verticalPadding * 2)
+        let innerWidth = max(40, width - horizontalPadding * 2)
+        let bodyHeight = max(24, innerHeight - headerHeight - sectionGap)
+
+        let targetRing: CGFloat
+        switch (appearance.showGraphs, appearance.showSecondaryStats) {
+        case (true, true):
+            // Reserve clean space for the rolling sparkline below the ring + stats row.
+            let maxRingForSparkline = max(32, bodyHeight - sectionGap - max(18, bodyHeight * 0.34))
+            let preferredRing = Self.lerp(34, 68, minRatio)
+            let maxRingForWidth = innerWidth * 0.34
+            targetRing = min(preferredRing, maxRingForSparkline, maxRingForWidth)
+
+        case (true, false):
+            // Centered ring above sparkline with slightly more breathing room.
+            let maxRingForSparkline = max(34, bodyHeight - sectionGap - max(18, bodyHeight * 0.34))
+            let preferredRing = Self.lerp(36, 76, minRatio)
+            targetRing = min(preferredRing, maxRingForSparkline, innerWidth * 0.56)
+
+        case (false, true):
+            // No sparkline: center ring + stats row comfortably in the full body height.
+            let preferredRing = Self.lerp(40, 82, minRatio)
+            targetRing = min(preferredRing, bodyHeight - 4, innerWidth * 0.38)
+
+        case (false, false):
+            // Ultra-minimal Card: prominently centered ring filling the balanced glass frame.
+            let preferredRing = Self.lerp(44, 112, minRatio)
+            targetRing = min(preferredRing, bodyHeight - 4, innerWidth * 0.62)
+        }
+
+        self.ringDiameter = max(32, targetRing.rounded())
+        self.ringLineWidth = max(3.2, min(7.0, self.ringDiameter * 0.095))
+    }
+
+    private static func clamp01(_ value: CGFloat) -> CGFloat {
+        min(1, max(0, value))
+    }
+
+    private static func lerp(_ start: CGFloat, _ end: CGFloat, _ t: CGFloat) -> CGFloat {
+        start + (end - start) * t
+    }
+}
+
 /// A single frosted-glass desktop Card rendering one Metric Kind with its circular progress ring,
-/// tailored live readouts, rolling 60-sample sparkline, and Arrange Mode controls.
+/// optional secondary detail readouts, optional rolling 60-sample sparkline, and Arrange Mode controls.
+/// Defaults to pure monochrome frosted glass with zero colored glow.
 struct GlassCardView: View {
     let metric: MetricKind
     let sample: TelemetrySample
@@ -36,6 +132,8 @@ struct GlassCardView: View {
     let isArrangeMode: Bool
     let spots: [Spot]
     let actions: CardActionHandlers
+    let appearance: AppearanceSettings
+    let cardSize: CardSize
 
     @State private var showCopiedFeedback = false
     @State private var copiedResetTask: Task<Void, Never>?
@@ -47,7 +145,9 @@ struct GlassCardView: View {
         screenPoint: ScreenPoint,
         isArrangeMode: Bool,
         spots: [Spot] = [],
-        actions: CardActionHandlers = CardActionHandlers()
+        actions: CardActionHandlers = CardActionHandlers(),
+        appearance: AppearanceSettings = .default,
+        cardSize: CardSize = .standard
     ) {
         self.metric = metric
         self.sample = sample
@@ -56,242 +156,231 @@ struct GlassCardView: View {
         self.isArrangeMode = isArrangeMode
         self.spots = spots
         self.actions = actions
+        self.appearance = appearance
+        self.cardSize = cardSize.clamped()
     }
 
-    private var cardShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: CardMetrics.cornerRadius, style: .continuous)
+    private var palette: CardPalette {
+        CardPalette(theme: appearance.colorTheme)
     }
 
     var body: some View {
-        ZStack {
-            // Native frosted-glass vibrancy surface
-            VisualEffectBlurView(
-                material: .hudWindow,
-                blendingMode: .behindWindow,
-                state: .active
-            )
+        let clampedCardSize = cardSize.clamped()
 
-            // Delicate inner glass sheen & top-left metric glow
-            glassSheenOverlay
+        GeometryReader { proxy in
+            let width = proxy.size.width > 1 ? proxy.size.width : CGFloat(clampedCardSize.width)
+            let height = proxy.size.height > 1 ? proxy.size.height : CGFloat(clampedCardSize.height)
+            let metrics = CardLayoutMetrics(width: width, height: height, appearance: appearance)
+            let liveCardSize = CardSize(width: Double(width), height: Double(height)).clamped()
+            let cardShape = RoundedRectangle(cornerRadius: metrics.cornerRadius, style: .continuous)
 
-            // Primary card layout
-            VStack(spacing: 0) {
-                headerRow
-                    .padding(.bottom, 7)
+            ZStack {
+                // Native frosted-glass vibrancy surface
+                VisualEffectBlurView(
+                    material: .hudWindow,
+                    blendingMode: .behindWindow,
+                    state: .active
+                )
 
-                middleMetricsRow
-                    .padding(.bottom, 6)
+                // Subtle neutral glass surface sheen (zero color, zero glow)
+                glassSheenOverlay
 
-                SparklineView(values: history, metric: metric)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .opacity(isArrangeMode ? 0.30 : 1.0)
-                    .animation(.easeInOut(duration: 0.2), value: isArrangeMode)
+                // Primary responsive Card layout
+                cardBody(metrics: metrics)
+                    .padding(.horizontal, metrics.horizontalPadding)
+                    .padding(.vertical, metrics.verticalPadding)
+
+                // Arrange Mode controls and live coordinate/dimension readout
+                if isArrangeMode {
+                    arrangeModeOverlay(metrics: metrics, liveSize: liveCardSize)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, 9)
-
-            // Arrange Mode visual chrome & action bar
-            if isArrangeMode {
-                arrangeModeOverlay
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+            .frame(width: width, height: height)
+            .clipShape(cardShape)
+            .overlay {
+                borderOverlay(shape: cardShape)
             }
+            .animation(.easeInOut(duration: 0.2), value: isArrangeMode)
         }
-        .frame(width: CardMetrics.width, height: CardMetrics.height)
-        .clipShape(cardShape)
-        .overlay {
-            borderOverlay
-        }
-        .animation(.easeInOut(duration: 0.2), value: isArrangeMode)
+        .frame(
+            minWidth: CGFloat(CardSize.minimum.width),
+            idealWidth: CGFloat(clampedCardSize.width),
+            maxWidth: .infinity,
+            minHeight: CGFloat(CardSize.minimum.height),
+            idealHeight: CGFloat(clampedCardSize.height),
+            maxHeight: .infinity
+        )
         .onDisappear {
             copiedResetTask?.cancel()
             copiedResetTask = nil
         }
     }
 
-    // MARK: - Glass Surface & Borders
+    // MARK: - Responsive Card Body
 
-    private var glassSheenOverlay: some View {
-        ZStack {
-            // Subtle top-light sheen across the frosted glass
-            LinearGradient(
-                colors: [
-                    Color.white.opacity(0.11),
-                    Color.white.opacity(0.02),
-                    Color.black.opacity(0.06),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+    @ViewBuilder
+    private func cardBody(metrics: CardLayoutMetrics) -> some View {
+        VStack(spacing: 0) {
+            headerRow(metrics: metrics)
+                .padding(.bottom, metrics.sectionGap)
 
-            // Faint radial metric glow anchored behind the ring
-            RadialGradient(
-                colors: [
-                    metric.primaryAccentColor.opacity(isArrangeMode ? 0.16 : 0.09),
-                    Color.clear,
-                ],
-                center: UnitPoint(x: 0.18, y: 0.35),
-                startRadius: 4,
-                endRadius: 110
-            )
+            if appearance.showGraphs {
+                middleSection(metrics: metrics)
+                    .padding(.bottom, metrics.sectionGap)
+
+                SparklineView(values: history, palette: palette)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(isArrangeMode ? 0.24 : 1.0)
+                    .animation(.easeInOut(duration: 0.2), value: isArrangeMode)
+            } else {
+                Spacer(minLength: 0)
+                middleSection(metrics: metrics)
+                Spacer(minLength: 0)
+            }
         }
-        .allowsHitTesting(false)
     }
 
     @ViewBuilder
-    private var borderOverlay: some View {
-        if isArrangeMode {
-            // Distinct luminous unlocked rim in Arrange Mode
-            ZStack {
-                cardShape
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                metric.primaryAccentColor.opacity(0.95),
-                                metric.secondaryAccentColor.opacity(0.75),
-                                Color.white.opacity(0.65),
-                                metric.primaryAccentColor.opacity(0.85),
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1.5
-                    )
+    private func middleSection(metrics: CardLayoutMetrics) -> some View {
+        if appearance.showSecondaryStats {
+            HStack(spacing: metrics.middleHorizontalSpacing) {
+                ringView(metrics: metrics)
 
-                cardShape
-                    .stroke(metric.primaryAccentColor.opacity(0.35), lineWidth: 3)
-                    .blur(radius: 2)
+                VStack(alignment: .leading, spacing: max(2, metrics.sectionGap * 0.45)) {
+                    primaryDetailLine(metrics: metrics)
+                    secondaryDetailLine(metrics: metrics)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .allowsHitTesting(false)
+            .frame(height: metrics.ringDiameter)
         } else {
-            // Subtle top-light specular 1pt glass stroke
-            cardShape
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.42),
-                            Color.white.opacity(0.14),
-                            Color.white.opacity(0.05),
-                            Color.white.opacity(0.18),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1.0
-                )
-                .allowsHitTesting(false)
+            ringView(metrics: metrics)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .frame(height: metrics.ringDiameter)
         }
+    }
+
+    // MARK: - Glass Surface & Borders
+
+    private var glassSheenOverlay: some View {
+        LinearGradient(
+            colors: [
+                Color.white.opacity(0.08),
+                Color.white.opacity(0.015),
+                Color.black.opacity(0.05),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .allowsHitTesting(false)
+    }
+
+    private func borderOverlay(shape: RoundedRectangle) -> some View {
+        shape
+            .strokeBorder(
+                isArrangeMode ? palette.arrangeBorder : palette.border,
+                lineWidth: isArrangeMode ? 1.5 : 1.0
+            )
+            .allowsHitTesting(false)
     }
 
     // MARK: - Header Row
 
-    private var headerRow: some View {
-        HStack(spacing: 6) {
+    private func headerRow(metrics: CardLayoutMetrics) -> some View {
+        HStack(spacing: metrics.headerSpacing) {
             Image(systemName: metric.symbolName)
-                .font(.system(size: 10.5, weight: .semibold))
-                .foregroundStyle(metric.primaryAccentColor)
+                .font(.system(size: metrics.iconFontSize, weight: .semibold))
+                .foregroundStyle(palette.accent)
 
-            Text(metric.title)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(.primary)
+            Text(metrics.useShortTitle ? metric.shortTitle : metric.title)
+                .font(.system(size: metrics.titleFontSize, weight: .semibold, design: .rounded))
+                .foregroundStyle(palette.foreground)
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
 
             Spacer(minLength: 4)
 
             if isArrangeMode {
                 Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(metric.primaryAccentColor.opacity(0.9))
+                    .font(.system(size: max(8.5, metrics.iconFontSize - 1), weight: .semibold))
+                    .foregroundStyle(palette.secondaryForeground)
                     .help("Drag Card to reposition")
             }
 
-            headerBadge
+            if appearance.showSecondaryStats {
+                headerBadge(metrics: metrics)
+            }
         }
-        .frame(height: 18)
+        .frame(height: metrics.headerHeight)
     }
 
     @ViewBuilder
-    private var headerBadge: some View {
+    private func headerBadge(metrics: CardLayoutMetrics) -> some View {
         switch metric {
         case .cpu:
             let cores = sample.cpu.coreCount
             let label = cores > 0 ? "\(cores) \(cores == 1 ? "core" : "cores")" : "CPU"
-            statusPill(text: label, tint: metric.primaryAccentColor, isNeutral: true)
+            statusPill(text: label, metrics: metrics, isMuted: false)
 
         case .memory:
-            statusPill(
-                text: sample.memory.pressure.label,
-                tint: pressureTint(sample.memory.pressure),
-                isNeutral: false
-            )
+            statusPill(text: sample.memory.pressure.label, metrics: metrics, isMuted: false)
 
         case .gpu:
             if sample.gpu.isAvailable {
-                statusPill(text: "Active", tint: metric.primaryAccentColor, isNeutral: false)
+                statusPill(text: "Active", metrics: metrics, isMuted: false)
             } else {
-                statusPill(text: "N/A", tint: .secondary, isNeutral: true)
+                statusPill(text: "N/A", metrics: metrics, isMuted: true)
             }
 
         case .power:
-            statusPill(
-                text: sample.power.thermalLevel.label,
-                tint: thermalTint(sample.power.thermalLevel),
-                isNeutral: false
-            )
+            statusPill(text: sample.power.thermalLevel.label, metrics: metrics, isMuted: false)
         }
     }
 
-    private func statusPill(text: String, tint: Color, isNeutral: Bool) -> some View {
+    private func statusPill(text: String, metrics: CardLayoutMetrics, isMuted: Bool) -> some View {
         Text(text)
-            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+            .font(.system(size: metrics.badgeFontSize, weight: .semibold, design: .rounded))
             .monospacedDigit()
-            .foregroundStyle(isNeutral ? Color.primary.opacity(0.82) : tint)
-            .padding(.horizontal, 6.5)
-            .padding(.vertical, 2)
+            .foregroundStyle(isMuted ? palette.secondaryForeground : palette.badgeForeground)
+            .padding(.horizontal, metrics.width < 190 ? 5 : 6.5)
+            .padding(.vertical, 1.5)
             .background(
                 Capsule(style: .continuous)
-                    .fill(isNeutral ? Color.primary.opacity(0.09) : tint.opacity(0.16))
+                    .fill(isMuted ? Color.white.opacity(0.07) : palette.badgeFill)
             )
             .overlay(
                 Capsule(style: .continuous)
                     .strokeBorder(
-                        isNeutral ? Color.white.opacity(0.14) : tint.opacity(0.32),
+                        isMuted ? Color.white.opacity(0.12) : palette.badgeBorder,
                         lineWidth: 0.5
                     )
             )
             .lineLimit(1)
+            .minimumScaleFactor(0.8)
     }
 
-    // MARK: - Middle Row (Ring + Tailored Metric Details)
-
-    private var middleMetricsRow: some View {
-        HStack(spacing: 11) {
-            ringView
-
-            VStack(alignment: .leading, spacing: 3) {
-                primaryDetailLine
-                secondaryDetailLine
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(height: 52)
-    }
+    // MARK: - Ring & Detail Readouts
 
     @ViewBuilder
-    private var ringView: some View {
+    private func ringView(metrics: CardLayoutMetrics) -> some View {
         switch metric {
         case .cpu:
             MetricRingView(
                 progress: sample.cpu.totalUtilization,
                 valueText: "\(Int(sample.cpu.totalPercent.rounded()))%",
-                metric: .cpu
+                palette: palette,
+                diameter: metrics.ringDiameter,
+                lineWidth: metrics.ringLineWidth
             )
 
         case .memory:
             MetricRingView(
                 progress: sample.memory.utilization,
                 valueText: "\(Int(sample.memory.percent.rounded()))%",
-                metric: .memory
+                palette: palette,
+                diameter: metrics.ringDiameter,
+                lineWidth: metrics.ringLineWidth
             )
 
         case .gpu:
@@ -299,13 +388,17 @@ struct GlassCardView: View {
                 MetricRingView(
                     progress: sample.gpu.deviceUtilization,
                     valueText: "\(Int(sample.gpu.devicePercent.rounded()))%",
-                    metric: .gpu
+                    palette: palette,
+                    diameter: metrics.ringDiameter,
+                    lineWidth: metrics.ringLineWidth
                 )
             } else {
                 MetricRingView(
                     progress: 0,
                     valueText: "N/A",
-                    metric: .gpu,
+                    palette: palette,
+                    diameter: metrics.ringDiameter,
+                    lineWidth: metrics.ringLineWidth,
                     isDimmed: true
                 )
             }
@@ -315,240 +408,316 @@ struct GlassCardView: View {
                 MetricRingView(
                     progress: battery / 100.0,
                     valueText: "\(Int(battery.rounded()))%",
-                    metric: .power
+                    palette: palette,
+                    diameter: metrics.ringDiameter,
+                    lineWidth: metrics.ringLineWidth
                 )
             } else {
                 let thermal = sample.power.thermalLevel
                 MetricRingView(
                     progress: thermal.normalizedLevel,
                     valueText: Self.thermalRingLabel(thermal),
-                    metric: .power
+                    palette: palette,
+                    diameter: metrics.ringDiameter,
+                    lineWidth: metrics.ringLineWidth
                 )
             }
         }
     }
 
     @ViewBuilder
-    private var primaryDetailLine: some View {
+    private func primaryDetailLine(metrics: CardLayoutMetrics) -> some View {
         switch metric {
         case .cpu:
             let userPct = Int(sample.cpu.userPercent.rounded())
             let sysPct = Int(sample.cpu.systemPercent.rounded())
             Text("User \(userPct)% · Sys \(sysPct)%")
-                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .font(.system(size: metrics.primaryDetailFontSize, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(.primary.opacity(0.92))
+                .foregroundStyle(palette.foreground)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.72)
 
         case .memory:
             Text("\(Self.formatOneDecimal(sample.memory.usedGB)) / \(Self.formatOneDecimal(sample.memory.totalGB)) GB")
-                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .font(.system(size: metrics.primaryDetailFontSize, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(.primary.opacity(0.92))
+                .foregroundStyle(palette.foreground)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.72)
 
         case .gpu:
             Text(gpuPrimarySubtitle(sample.gpu))
-                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .font(.system(size: metrics.primaryDetailFontSize, weight: .medium, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(sample.gpu.isAvailable ? Color.primary.opacity(0.92) : Color.secondary)
+                .foregroundStyle(sample.gpu.isAvailable ? palette.foreground : palette.secondaryForeground)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.72)
 
         case .power:
             HStack(spacing: 4) {
                 Image(systemName: powerSourceSymbol(sample.power))
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(powerSourceTint(sample.power))
+                    .font(.system(size: max(8.5, metrics.primaryDetailFontSize - 1.5), weight: .semibold))
+                    .foregroundStyle(palette.accent)
 
                 Text(powerPrimarySubtitle(sample.power))
-                    .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                    .font(.system(size: metrics.primaryDetailFontSize, weight: .medium, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.primary.opacity(0.92))
+                    .foregroundStyle(palette.foreground)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.72)
             }
         }
     }
 
     @ViewBuilder
-    private var secondaryDetailLine: some View {
+    private func secondaryDetailLine(metrics: CardLayoutMetrics) -> some View {
         switch metric {
         case .cpu:
             let idlePct = Int((sample.cpu.idleUtilization * 100.0).rounded())
             Text("Idle \(idlePct)%")
-                .font(.system(size: 10.5, weight: .regular, design: .rounded))
+                .font(.system(size: metrics.secondaryDetailFontSize, weight: .regular, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.secondaryForeground)
                 .lineLimit(1)
+                .minimumScaleFactor(0.75)
 
         case .memory:
-            Text(
+            let memoryBreakdown: String = if metrics.useCompactMemoryBreakdown {
+                "A \(Self.formatOneDecimal(sample.memory.activeGB)) · "
+                    + "W \(Self.formatOneDecimal(sample.memory.wiredGB)) · "
+                    + "C \(Self.formatOneDecimal(sample.memory.compressedGB))"
+            } else {
                 "Act \(Self.formatOneDecimal(sample.memory.activeGB)) · "
                     + "Wrd \(Self.formatOneDecimal(sample.memory.wiredGB)) · "
                     + "Cmp \(Self.formatOneDecimal(sample.memory.compressedGB)) GB"
-            )
-            .font(.system(size: 9.5, weight: .regular, design: .rounded))
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.75)
+            }
+            Text(memoryBreakdown)
+                .font(.system(size: max(8.0, metrics.secondaryDetailFontSize - 0.5), weight: .regular, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(palette.secondaryForeground)
+                .lineLimit(1)
+                .minimumScaleFactor(0.70)
 
         case .gpu:
             if sample.gpu.isAvailable {
                 let text = formattedGPUMemory(sample.gpu) ?? "IOAccelerator live"
                 Text(text)
-                    .font(.system(size: 10.5, weight: .regular, design: .rounded))
+                    .font(.system(size: metrics.secondaryDetailFontSize, weight: .regular, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.secondaryForeground)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             } else {
                 Text("No GPU metrics exposed")
-                    .font(.system(size: 10, weight: .regular, design: .rounded))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: metrics.secondaryDetailFontSize, weight: .regular, design: .rounded))
+                    .foregroundStyle(palette.secondaryForeground)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.75)
             }
 
         case .power:
             Text(powerSecondarySubtitle(sample.power))
-                .font(.system(size: 10.5, weight: .regular, design: .rounded))
+                .font(.system(size: metrics.secondaryDetailFontSize, weight: .regular, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.secondaryForeground)
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                .minimumScaleFactor(0.75)
         }
     }
 
     // MARK: - Arrange Mode Overlay
 
-    private var arrangeModeOverlay: some View {
-        VStack(spacing: 0) {
+    private func arrangeModeOverlay(metrics: CardLayoutMetrics, liveSize: CardSize) -> some View {
+        let isSingleRow = metrics.width >= 312
+        let isUltraCompact = metrics.width < 208
+        let horizontalInset: CGFloat = isUltraCompact ? 6 : 8
+        let bottomInset: CGFloat = isUltraCompact ? 5 : 7
+        // Keep the bottom-right 16×16 drag-resize handle clear at every Card size.
+        let trailingResizeClearance: CGFloat = 18
+
+        return VStack(spacing: 0) {
             // Subtle top-center drag handle pill
             Capsule(style: .continuous)
-                .fill(Color.white.opacity(0.45))
-                .frame(width: 28, height: 3)
-                .padding(.top, 4)
+                .fill(Color.white.opacity(0.42))
+                .frame(width: isUltraCompact ? 20 : 28, height: 3)
+                .padding(.top, isUltraCompact ? 3 : 4)
 
             Spacer(minLength: 0)
 
-            // Compact bottom Arrange Mode toolbar
-            HStack(spacing: 5) {
-                coordinateBadge
-
-                Spacer(minLength: 2)
-
-                Button {
-                    triggerCopyCoordinates()
-                } label: {
-                    Image(systemName: showCopiedFeedback ? "checkmark" : "doc.on.doc")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(showCopiedFeedback ? Color.green : Color.primary.opacity(0.9))
-                        .frame(width: 22, height: 20)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(showCopiedFeedback ? Color.green.opacity(0.18) : Color.primary.opacity(0.11))
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("Copy top-left Screen Point (x, y)")
-
-                Button {
-                    actions.onSaveSpot()
-                } label: {
-                    HStack(spacing: 3) {
-                        Image(systemName: "bookmark.fill")
-                            .font(.system(size: 8.5, weight: .semibold))
-                        Text("Save")
-                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+            Group {
+                if isSingleRow {
+                    HStack(spacing: 5) {
+                        coordinateBadge(liveSize: liveSize, compact: false)
+                        Spacer(minLength: 4)
+                        arrangeActionButtons(iconOnly: false)
                     }
-                    .foregroundStyle(.primary.opacity(0.92))
-                    .padding(.horizontal, 6)
-                    .frame(height: 20)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.primary.opacity(0.11))
-                    )
-                }
-                .buttonStyle(.plain)
-                .help("Save current position as a reusable Spot")
-
-                Menu {
-                    if spots.isEmpty {
-                        Text("No saved spots yet")
-                    } else {
-                        ForEach(spots) { spot in
-                            Button {
-                                actions.onSnapToSpot(spot.id)
-                            } label: {
-                                Text(Self.spotMenuLabel(spot))
+                } else {
+                    VStack(spacing: isUltraCompact ? 3 : 4) {
+                        if isUltraCompact {
+                            coordinateBadge(liveSize: liveSize, compact: true)
+                                .frame(maxWidth: .infinity)
+                        } else {
+                            HStack(spacing: 4) {
+                                coordinateBadge()
+                                Spacer(minLength: 2)
+                                dimensionsBadge(liveSize: liveSize)
                             }
                         }
+
+                        HStack(spacing: 4) {
+                            arrangeActionButtons(iconOnly: isUltraCompact)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .center)
                     }
-                } label: {
-                    HStack(spacing: 2.5) {
-                        Image(systemName: "mappin.and.ellipse")
-                            .font(.system(size: 8.5, weight: .semibold))
-                        Text("Spots")
-                            .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                    }
-                    .foregroundStyle(.primary.opacity(0.92))
-                    .padding(.horizontal, 6)
-                    .frame(height: 20)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(metric.primaryAccentColor.opacity(0.22))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(metric.primaryAccentColor.opacity(0.42), lineWidth: 0.5)
-                    )
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Snap this Card to a saved Spot")
             }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 5)
+            .padding(.horizontal, isUltraCompact ? 5 : 6)
+            .padding(.vertical, isUltraCompact ? 4 : 5)
             .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                RoundedRectangle(cornerRadius: isUltraCompact ? 8 : 10, style: .continuous)
                     .fill(.ultraThinMaterial)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        RoundedRectangle(cornerRadius: isUltraCompact ? 8 : 10, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
                     )
             )
-            .padding(.horizontal, 9)
-            .padding(.bottom, 8)
+            .padding(.leading, horizontalInset)
+            .padding(.trailing, trailingResizeClearance)
+            .padding(.bottom, bottomInset)
         }
     }
 
-    private var coordinateBadge: some View {
-        HStack(spacing: 3) {
-            if showCopiedFeedback {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.green)
-                Text("Copied")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.green)
+    @ViewBuilder
+    private func arrangeActionButtons(iconOnly: Bool) -> some View {
+        let buttonHeight: CGFloat = iconOnly ? 18 : 20
+
+        Button {
+            triggerCopyCoordinates()
+        } label: {
+            Image(systemName: showCopiedFeedback ? "checkmark" : "doc.on.doc")
+                .font(.system(size: iconOnly ? 8.5 : 9.5, weight: .semibold))
+                .foregroundStyle(palette.foreground)
+                .frame(width: iconOnly ? 24 : 22, height: buttonHeight)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(showCopiedFeedback ? palette.controlAccentFill : palette.controlFill)
+                )
+        }
+        .buttonStyle(.plain)
+        .help("Copy top-left Screen Point (x, y)")
+
+        Button {
+            actions.onSaveSpot()
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "bookmark.fill")
+                    .font(.system(size: 8.5, weight: .semibold))
+                if !iconOnly {
+                    Text("Save")
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                }
+            }
+            .foregroundStyle(palette.foreground)
+            .padding(.horizontal, iconOnly ? 7 : 6)
+            .frame(height: buttonHeight)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(palette.controlFill)
+            )
+        }
+        .buttonStyle(.plain)
+        .help("Save current Screen Point as a reusable Spot")
+
+        Menu {
+            if spots.isEmpty {
+                Text("No saved Spots yet")
             } else {
-                Text(ScreenCoordinateConverter.formatCoordinates(screenPoint))
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                ForEach(spots) { spot in
+                    Button {
+                        actions.onSnapToSpot(spot.id)
+                    } label: {
+                        Text(Self.spotMenuLabel(spot))
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 2.5) {
+                Image(systemName: "mappin.and.ellipse")
+                    .font(.system(size: 8.5, weight: .semibold))
+                if !iconOnly {
+                    Text("Spots")
+                        .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                }
+            }
+            .foregroundStyle(palette.foreground)
+            .padding(.horizontal, iconOnly ? 7 : 6)
+            .frame(height: buttonHeight)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(palette.controlAccentFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(palette.controlAccentBorder, lineWidth: 0.5)
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Snap this Card to a saved Spot")
+    }
+
+    private func coordinateBadge(liveSize: CardSize? = nil, compact: Bool = false) -> some View {
+        let formattedPoint = ScreenCoordinateConverter.formatCoordinates(screenPoint)
+        let labelText = if let liveSize {
+            "\(formattedPoint) · \(liveSize.formattedDimensions)"
+        } else {
+            formattedPoint
+        }
+        let iconSize: CGFloat = compact ? 8 : (liveSize == nil ? 8.5 : 9)
+        let copiedSize: CGFloat = compact ? 9 : (liveSize == nil ? 9.5 : 10)
+        let valueSize: CGFloat = compact ? 8.5 : 9.5
+        let badgeHeight: CGFloat = compact ? 16 : (liveSize == nil ? 18 : 20)
+
+        return HStack(spacing: 3) {
+            if showCopiedFeedback {
+                Image(systemName: "checkmark")
+                    .font(.system(size: iconSize, weight: .semibold))
+                    .foregroundStyle(palette.foreground)
+                Text("Copied")
+                    .font(.system(size: copiedSize, weight: .semibold, design: .rounded))
+                    .foregroundStyle(palette.foreground)
+            } else {
+                Text(labelText)
+                    .font(.system(size: valueSize, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(.primary.opacity(0.95))
+                    .foregroundStyle(palette.foreground)
             }
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .padding(.horizontal, 6)
-        .frame(height: 20)
+        .minimumScaleFactor(liveSize == nil ? 0.75 : 0.68)
+        .padding(.horizontal, compact ? 5 : 6)
+        .frame(height: badgeHeight)
         .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(showCopiedFeedback ? Color.green.opacity(0.14) : Color.black.opacity(0.18))
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(showCopiedFeedback ? palette.controlAccentFill : Color.black.opacity(0.22))
         )
+    }
+
+    private func dimensionsBadge(liveSize: CardSize) -> some View {
+        Text(liveSize.formattedDimensions)
+            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+            .monospacedDigit()
+            .foregroundStyle(palette.secondaryForeground)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .padding(.horizontal, 5.5)
+            .frame(height: 18)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.black.opacity(0.18))
+            )
     }
 
     private func triggerCopyCoordinates() {
@@ -566,31 +735,7 @@ struct GlassCardView: View {
         }
     }
 
-    // MARK: - Formatting & Semantic Tints
-
-    private func pressureTint(_ pressure: MemoryPressure) -> Color {
-        switch pressure {
-        case .nominal:
-            Color(red: 0.22, green: 0.86, blue: 0.62)
-        case .warning:
-            Color(red: 1.00, green: 0.74, blue: 0.26)
-        case .critical:
-            Color(red: 1.00, green: 0.38, blue: 0.36)
-        }
-    }
-
-    private func thermalTint(_ level: ThermalLevel) -> Color {
-        switch level {
-        case .nominal:
-            Color(red: 0.22, green: 0.86, blue: 0.62)
-        case .fair:
-            Color(red: 1.00, green: 0.80, blue: 0.28)
-        case .serious:
-            Color(red: 1.00, green: 0.56, blue: 0.24)
-        case .critical:
-            Color(red: 1.00, green: 0.36, blue: 0.36)
-        }
-    }
+    // MARK: - Metric Formatting Helpers
 
     private func gpuPrimarySubtitle(_ gpu: GPUMetrics) -> String {
         guard gpu.isAvailable else { return "GPU unavailable" }
@@ -634,19 +779,6 @@ struct GlassCardView: View {
             }
         }
         return "powerplug.fill"
-    }
-
-    private func powerSourceTint(_ power: PowerThermalMetrics) -> Color {
-        if power.isCharging {
-            return Color(red: 0.28, green: 0.88, blue: 0.56)
-        }
-        if power.isExternalPowerConnected {
-            return metric.primaryAccentColor
-        }
-        if let battery = power.batteryPercent, battery < 20 {
-            return Color(red: 1.00, green: 0.38, blue: 0.36)
-        }
-        return Color.secondary
     }
 
     private func powerPrimarySubtitle(_ power: PowerThermalMetrics) -> String {

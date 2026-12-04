@@ -27,6 +27,9 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         controller.onStatusChanged = { [weak self] in
             self?.updateStatusButton()
         }
+        controller.onRequestClosePopover = { [weak self] in
+            self?.popover.performClose(nil)
+        }
     }
 
     func updateStatusButton() {
@@ -54,6 +57,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
     func teardown() {
         controller.onStatusChanged = nil
+        controller.onRequestClosePopover = nil
         popover.performClose(nil)
         NSStatusBar.system.removeStatusItem(statusItem)
     }
@@ -67,6 +71,10 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
         let rootView = MenuBarPopoverView(
             controller: controller,
+            onOpenSettings: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.controller.openSettingsWindow(closePopover: false)
+            },
             onQuit: { [weak self] in
                 self?.popover.performClose(nil)
                 self?.onQuit()
@@ -92,6 +100,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            NSApp.activate(ignoringOtherApps: true)
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
         }

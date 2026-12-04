@@ -14,16 +14,39 @@ public struct ScreenPoint: Codable, Hashable, Sendable {
     }
 }
 
-/// Persisted visibility and placement state for a single desktop Card.
+/// Persisted visibility, placement, and size state for a single desktop Card.
 public struct CardLayout: Codable, Hashable, Sendable {
     public var metric: MetricKind
     public var isVisible: Bool
     public var point: ScreenPoint
+    public var size: CardSize
 
-    public init(metric: MetricKind, isVisible: Bool, point: ScreenPoint) {
+    public init(
+        metric: MetricKind,
+        isVisible: Bool,
+        point: ScreenPoint,
+        size: CardSize = .standard
+    ) {
         self.metric = metric
         self.isVisible = isVisible
         self.point = point
+        self.size = size.clamped()
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.metric = try container.decode(MetricKind.self, forKey: .metric)
+        self.isVisible = try container.decode(Bool.self, forKey: .isVisible)
+        self.point = try container.decode(ScreenPoint.self, forKey: .point)
+        let decodedSize = try container.decodeIfPresent(CardSize.self, forKey: .size) ?? .standard
+        self.size = decodedSize.clamped()
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case metric
+        case isVisible
+        case point
+        case size
     }
 }
 
@@ -40,20 +63,38 @@ public struct Spot: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-/// The persisted user configuration recording visible Cards, their Screen Points,
-/// saved Spots, and Float on Top preference.
+/// The persisted user configuration recording visible Cards, their Screen Points and sizes,
+/// Appearance, saved Spots, and Float on Top preference.
 public struct Deck: Codable, Hashable, Sendable {
     public var cards: [MetricKind: CardLayout]
     public var spots: [Spot]
     public var floatOnTop: Bool
+    public var appearance: AppearanceSettings
 
     public init(
         cards: [MetricKind: CardLayout],
         spots: [Spot] = [],
-        floatOnTop: Bool = false
+        floatOnTop: Bool = false,
+        appearance: AppearanceSettings = .default
     ) {
         self.cards = cards
         self.spots = spots
         self.floatOnTop = floatOnTop
+        self.appearance = appearance
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.cards = try container.decode([MetricKind: CardLayout].self, forKey: .cards)
+        self.spots = try container.decodeIfPresent([Spot].self, forKey: .spots) ?? []
+        self.floatOnTop = try container.decodeIfPresent(Bool.self, forKey: .floatOnTop) ?? false
+        self.appearance = try container.decodeIfPresent(AppearanceSettings.self, forKey: .appearance) ?? .default
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case cards
+        case spots
+        case floatOnTop
+        case appearance
     }
 }

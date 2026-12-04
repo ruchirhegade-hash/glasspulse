@@ -90,19 +90,96 @@ public final class DeckStore: Sendable {
         }
     }
 
+    /// Replaces the Deck's Appearance settings (normalizing the Color Theme) and persists.
+    public func setAppearance(_ appearance: AppearanceSettings) {
+        var normalized = appearance
+        normalized.colorTheme = appearance.colorTheme.normalized()
+        mutateAndPersist { deck in
+            deck.appearance = normalized
+        }
+    }
+
+    /// Updates the Deck's Color Theme (normalizing custom hex values) and persists.
+    public func setColorTheme(_ theme: CardColorTheme) {
+        let normalized = theme.normalized()
+        mutateAndPersist { deck in
+            deck.appearance.colorTheme = normalized
+        }
+    }
+
+    /// Shows or hides sparkline graphs across Cards and persists the updated Deck.
+    public func setShowGraphs(_ show: Bool) {
+        mutateAndPersist { deck in
+            deck.appearance.showGraphs = show
+        }
+    }
+
+    /// Shows or hides secondary detail stats across Cards and persists the updated Deck.
+    public func setShowSecondaryStats(_ show: Bool) {
+        mutateAndPersist { deck in
+            deck.appearance.showSecondaryStats = show
+        }
+    }
+
+    /// Resizes a single Card to `size.clamped()`, optionally clamping its ScreenPoint
+    /// inside `bounds` so the resized Card never overflows the display's visible frame,
+    /// and persists atomically.
+    public func resizeCard(
+        _ metric: MetricKind,
+        to size: CardSize,
+        bounds: DisplayBounds? = nil
+    ) {
+        let clampedSize = size.clamped()
+        mutateAndPersist { deck in
+            var card = deck.cards[metric] ?? Self.defaultCard(for: metric, displayID: defaultDisplayID)
+            card.size = clampedSize
+            if let bounds {
+                card.point = ScreenCoordinateConverter.clamp(
+                    card.point,
+                    cardSize: clampedSize,
+                    in: bounds
+                )
+            }
+            deck.cards[metric] = card
+        }
+    }
+
+    /// Resizes all four Cards to `size.clamped()`, clamping each Card's ScreenPoint when
+    /// `boundsProvider` supplies bounds for its display, and persists once atomically.
+    public func resizeAllCards(
+        to size: CardSize,
+        boundsProvider: ((String) -> DisplayBounds?)? = nil
+    ) {
+        let clampedSize = size.clamped()
+        mutateAndPersist { deck in
+            for metric in MetricKind.allCases {
+                var card = deck.cards[metric] ?? Self.defaultCard(for: metric, displayID: defaultDisplayID)
+                card.size = clampedSize
+                if let bounds = boundsProvider?(card.point.displayID) {
+                    card.point = ScreenCoordinateConverter.clamp(
+                        card.point,
+                        cardSize: clampedSize,
+                        in: bounds
+                    )
+                }
+                deck.cards[metric] = card
+            }
+        }
+    }
+
     /// Moves a Card to a target ScreenPoint (clamping to `bounds` when provided) and persists.
     public func moveCard(
         _ metric: MetricKind,
         to point: ScreenPoint,
         bounds: DisplayBounds? = nil,
-        cardSize: CardSize = .standard
+        cardSize: CardSize? = nil
     ) {
-        let resolvedPoint = bounds.map {
-            ScreenCoordinateConverter.clamp(point, cardSize: cardSize, in: $0)
-        } ?? point
-
         mutateAndPersist { deck in
             var card = deck.cards[metric] ?? Self.defaultCard(for: metric, displayID: defaultDisplayID)
+            let effectiveSize = cardSize ?? card.size
+            let resolvedPoint = bounds.map {
+                ScreenCoordinateConverter.clamp(point, cardSize: effectiveSize, in: $0)
+            } ?? point
             card.point = resolvedPoint
             deck.cards[metric] = card
         }
@@ -133,13 +210,18 @@ public final class DeckStore: Sendable {
     /// Snaps `metric` to the saved Spot with `spotID`, clamping the target point to `targetBounds`
     /// when supplied (for example, if the Spot was saved on a larger or disconnected display).
     /// If another visible Card already occupies that Spot on the same display within `swapTolerance`
-    /// points on both axes, the two Cards swap ScreenPoints and the displaced Card's `MetricKind` is returned.
+    /// points on both axes (matching the Spot's raw point, the moving Card's clamped target point,
+    /// or the Spot clamped to the candidate Card's own size), the two Cards swap ScreenPoints —
+    /// clamping the displaced Card's swapped ScreenPoint to `sourceBounds` (or `targetBounds` when
+    /// on the same display) using the displaced Card's size — and the displaced Card's `MetricKind`
+    /// is returned.
     @discardableResult
     public func snapCard(
         _ metric: MetricKind,
         toSpotID spotID: UUID,
         targetBounds: DisplayBounds? = nil,
-        cardSize: CardSize = .standard,
+        sourceBounds: DisplayBounds? = nil,
+        cardSize: CardSize? = nil,
         swapTolerance: Double = 12
     ) -> MetricKind? {
         let tolerance = max(0, swapTolerance)
@@ -148,11 +230,11 @@ public final class DeckStore: Sendable {
                 return nil
             }
 
-            let resolvedSpotPoint = targetBounds.map {
-                ScreenCoordinateConverter.clamp(spot.point, cardSize: cardSize, in: $0)
-            } ?? spot.point
-
             var movingCard = deck.cards[metric] ?? Self.defaultCard(for: metric, displayID: defaultDisplayID)
+            let effectiveSize = (cardSize ?? movingCard.size).clamped()
+            let resolvedSpotPoint = targetBounds.map {
+                ScreenCoordinateConverter.clamp(spot.point, cardSize: effectiveSize, in: $0)
+            } ?? spot.point
             let previousPoint = movingCard.point
 
             var occupant: (metric: MetricKind, distanceSquared: Double)?
@@ -163,12 +245,36 @@ public final class DeckStore: Sendable {
                 else {
                     continue
                 }
-                let dx = abs(candidateCard.point.x - resolvedSpotPoint.x)
-                let dy = abs(candidateCard.point.y - resolvedSpotPoint.y)
-                guard dx <= tolerance && dy <= tolerance else {
+
+                var referencePoints = [resolvedSpotPoint]
+                if spot.point.displayID == resolvedSpotPoint.displayID {
+                    referencePoints.append(spot.point)
+                }
+                if let targetBounds {
+                    let candidateClampedSpot = ScreenCoordinateConverter.clamp(
+                        spot.point,
+                        cardSize: candidateCard.size.clamped(),
+                        in: targetBounds
+                    )
+                    referencePoints.append(candidateClampedSpot)
+                }
+
+                var bestCandidateDistSq: Double?
+                for reference in referencePoints {
+                    let dx = abs(candidateCard.point.x - reference.x)
+                    let dy = abs(candidateCard.point.y - reference.y)
+                    guard dx <= tolerance && dy <= tolerance else {
+                        continue
+                    }
+                    let distSq = dx * dx + dy * dy
+                    if bestCandidateDistSq == nil || distSq < bestCandidateDistSq! {
+                        bestCandidateDistSq = distSq
+                    }
+                }
+
+                guard let distSq = bestCandidateDistSq else {
                     continue
                 }
-                let distSq = dx * dx + dy * dy
                 if occupant == nil || distSq < occupant!.distanceSquared {
                     occupant = (candidate, distSq)
                 }
@@ -178,7 +284,16 @@ public final class DeckStore: Sendable {
             deck.cards[metric] = movingCard
 
             if let displacedMetric = occupant?.metric, var displacedCard = deck.cards[displacedMetric] {
-                displacedCard.point = previousPoint
+                let previousBounds: DisplayBounds? = sourceBounds
+                    ?? (targetBounds?.displayID == previousPoint.displayID ? targetBounds : nil)
+                let resolvedPreviousPoint = previousBounds.map {
+                    ScreenCoordinateConverter.clamp(
+                        previousPoint,
+                        cardSize: displacedCard.size.clamped(),
+                        in: $0
+                    )
+                } ?? previousPoint
+                displacedCard.point = resolvedPreviousPoint
                 deck.cards[displacedMetric] = displacedCard
             }
 
@@ -186,8 +301,8 @@ public final class DeckStore: Sendable {
         }
     }
 
-    /// Restores default Card visibility and ScreenPoints on `displayID` while preserving
-    /// saved Spots and Float on Top, and persists the updated Deck.
+    /// Restores default Card visibility, ScreenPoints, and `.standard` sizes on `displayID`
+    /// while preserving saved Spots, Appearance, and Float on Top, and persists the updated Deck.
     public func resetLayout(displayID: String = "main") {
         let defaultCards = Deck.defaultDeck(displayID: displayID).cards
         mutateAndPersist { deck in
@@ -202,8 +317,8 @@ public final class DeckStore: Sendable {
         }
     }
 
-    private func mutateAndPersist<T: Sendable>(_ body: @Sendable (inout Deck) -> T) -> T {
-        state.withLock { deck in
+    private func mutateAndPersist<T>(_ body: (inout Deck) -> T) -> T {
+        state.withLockUnchecked { deck in
             let result = body(&deck)
             try? Self.writeDeck(deck, to: storageURL)
             return result
