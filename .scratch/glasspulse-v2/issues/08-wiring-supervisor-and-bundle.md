@@ -4,11 +4,11 @@
 
 **Blocked by:** 06: Monochrome Zero-Glow Responsive Cards & Drag-Resize Panels, 07: Full GlassPulse Settings Window
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `GlassPulseController` wires live Card resize callbacks (`onFrameResized`, `onFrameResizeEnded`), `Appearance` updates (`colorTheme`, `showGraphs`, `showSecondaryStats`), `SettingsWindowController` open/close, and `SupervisorManager` enable/disable
-- [ ] `MenuBarPopoverView` adds **Open Settings…** (`⌘,`) plus quick toggles for **Show Graphs** and **Show Secondary Stats** while staying sleek and monochrome-first
-- [ ] Arrange Mode drag, drag-resize, Save Spot, Snap to Spot (with swap), and clamping all stay synchronized between desktop **Cards**, **Menu Bar**, and **Settings Window**
-- [ ] `scripts/install-supervisor.sh` builds/installs `GlassPulse.app` and loads/unloads the user `LaunchAgent` cleanly without `sudo`
-- [ ] `README.md` documents monochrome default, resizable Cards, Settings Window, Appearance toggles, and Supervisor setup using `GLOSSARY.md` terms
-- [ ] Full `swift test`, `swift build`, and `./scripts/build-app.sh` pass with zero errors and zero warnings
+- [x] `GlassPulseController` wires live Card resize callbacks (`onFrameResized`, `onFrameResizeEnded`), `Appearance` updates (`colorTheme`, `showGraphs`, `showSecondaryStats`), `SettingsWindowController` open/close, and `SupervisorManager` enable/disable
+- [x] `MenuBarPopoverView` adds **Open Settings…** (`⌘,`) plus quick toggles for **Show Graphs** and **Show Secondary Stats** while staying sleek and monochrome-first
+- [x] Arrange Mode drag, drag-resize, Save Spot, Snap to Spot (with swap), and clamping all stay synchronized between desktop **Cards**, **Menu Bar**, and **Settings Window**
+- [x] `scripts/install-supervisor.sh` builds/installs `GlassPulse.app` and loads/unloads the user `LaunchAgent` cleanly without `sudo`
+- [x] `README.md` documents monochrome default, resizable Cards, Settings Window, Appearance toggles, and Supervisor setup using `GLOSSARY.md` terms
+- [x] Full `swift test`, `swift build`, and `./scripts/build-app.sh` pass with zero errors and zero warnings
