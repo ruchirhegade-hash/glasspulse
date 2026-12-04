@@ -33,8 +33,28 @@ The persisted user configuration recording which **Cards** are visible, each **C
 _Avoid_: Config, settings, state blob
 
 **Appearance**:
-The **Deck** visual configuration controlling the **Color Theme** (defaulting to pure monochrome with zero glow), whether sparkline graphs are shown, and whether secondary detail stats are shown.
+The **Deck** visual configuration controlling **Color Theme**, **Gauge Style**, **Background Opacity**, **Number Scale**, **Gauge Scale**, whether sparkline graphs are shown, and whether secondary detail stats are shown.
 _Avoid_: Skin, style bag, theme config
+
+**Gauge**:
+The primary visual meter inside a **Card** representing the current **Metric Kind** level (e.g., a Ring Gauge, horizontal Bar, Arc, or Segmented ticks).
+_Avoid_: Circle thing, dial widget, chart
+
+**Gauge Style**:
+The selectable visual form of a **Card**'s **Gauge**: **Ring**, **Bar**, **Arc**, **Segmented**, or **Number Only**.
+_Avoid_: Meter mode, circle style
+
+**Background Opacity**:
+The translucency level (`0%` to `100%`) of a **Card**'s frosted-glass background box, decoupled from foreground text and **Gauge** legibility so `0%` renders floating typography with no ghost box or drop shadow.
+_Avoid_: Card alpha, window opacity
+
+**Number Scale**:
+The independent scale multiplier (`0.65×` to `1.60×`) applied to a **Card**'s primary percentage readout typography.
+_Avoid_: Font zoom, text multiplier
+
+**Gauge Scale**:
+The independent scale multiplier (`0.65×` to `1.60×`) applied to a **Card**'s **Gauge** visual size.
+_Avoid_: Ring zoom, icon scale
 
 **Color Theme**:
 The flat, glow-free monochrome or user-chosen tint applied to **Cards** (default: monochrome).
