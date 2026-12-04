@@ -2,7 +2,7 @@ import AppKit
 import GlassPulseCore
 import SwiftUI
 
-/// Owns the macOS Menu Bar status item and transient popover hosting `MenuBarPopoverView`.
+/// Owns the macOS Menu Bar control hosting `MenuBarPopoverView`.
 @MainActor
 final class MenuBarController: NSObject, NSPopoverDelegate {
     private let controller: GlassPulseController

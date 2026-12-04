@@ -130,7 +130,7 @@ struct MenuBarPopoverView: View {
 
                     Spacer()
 
-                    Text(controller.isArrangeMode ? "Esc" : "Unlock Cards")
+                    Text(controller.isArrangeMode ? "Esc" : "⌘⇧A")
                         .font(.system(size: 10, weight: .medium, design: .rounded))
                         .opacity(0.8)
                 }
@@ -163,6 +163,7 @@ struct MenuBarPopoverView: View {
                 )
             }
             .buttonStyle(.plain)
+            .keyboardShortcut("a", modifiers: [.command, .shift])
 
             if controller.isArrangeMode {
                 Text("Drag any Card on desktop · click Done when finished")
@@ -286,7 +287,7 @@ struct MenuBarPopoverView: View {
             }
 
             if controller.deck.spots.isEmpty {
-                Text("Enter Arrange Mode and click Save on any Card to bookmark a reusable Spot.")
+                Text("Enter Arrange Mode and click Save on any Card to save a reusable Spot.")
                     .font(.system(size: 11, weight: .regular, design: .rounded))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

@@ -9,7 +9,10 @@ public final class LiveTelemetryProvider: TelemetryProvider, Sendable {
     private let cpuCalculator: OSAllocatedUnfairLock<CPUUsageCalculator>
 
     public init() {
-        self.cpuCalculator = OSAllocatedUnfairLock(initialState: CPUUsageCalculator())
+        let initialTicks = Self.readCPUTicks()?.ticks
+        self.cpuCalculator = OSAllocatedUnfairLock(
+            initialState: CPUUsageCalculator(previousTicks: initialTicks)
+        )
     }
 
     public func sample() -> TelemetrySample {
@@ -23,7 +26,15 @@ public final class LiveTelemetryProvider: TelemetryProvider, Sendable {
     }
 
     private func sampleCPU() -> CPUMetrics {
-        let fallbackCoreCount = ProcessInfo.processInfo.processorCount
+        guard let reading = Self.readCPUTicks() else {
+            return CPUMetrics.zero(coreCount: ProcessInfo.processInfo.processorCount)
+        }
+        return cpuCalculator.withLock { calculator in
+            calculator.update(with: reading.ticks, coreCount: reading.coreCount)
+        }
+    }
+
+    private static func readCPUTicks() -> (ticks: CPUTicks, coreCount: Int)? {
         var cpuCount: natural_t = 0
         var cpuInfo: processor_info_array_t?
         var cpuInfoCount: mach_msg_type_number_t = 0
@@ -37,7 +48,7 @@ public final class LiveTelemetryProvider: TelemetryProvider, Sendable {
         )
 
         guard result == KERN_SUCCESS, let info = cpuInfo else {
-            return CPUMetrics.zero(coreCount: fallbackCoreCount)
+            return nil
         }
 
         defer {
@@ -60,10 +71,10 @@ public final class LiveTelemetryProvider: TelemetryProvider, Sendable {
             nice &+= UInt64(UInt32(bitPattern: info[base + Int(CPU_STATE_NICE)]))
         }
 
-        let ticks = CPUTicks(user: user, system: system, idle: idle, nice: nice)
-        return cpuCalculator.withLock { calculator in
-            calculator.update(with: ticks, coreCount: coreCount)
-        }
+        return (
+            ticks: CPUTicks(user: user, system: system, idle: idle, nice: nice),
+            coreCount: coreCount
+        )
     }
 
     private func sampleMemory() -> MemoryMetrics {
@@ -98,17 +109,34 @@ public final class LiveTelemetryProvider: TelemetryProvider, Sendable {
     }
 
     private func sampleGPU() -> GPUMetrics {
+        for dictionary in Self.readIORegistryProperties(serviceName: "IOAccelerator") {
+            let parsed = IOAcceleratorParser.parse(acceleratorProperties: dictionary)
+            if parsed.isAvailable {
+                return parsed
+            }
+        }
+        return .unavailable
+    }
+
+    private func samplePowerAndThermals() -> PowerThermalMetrics {
+        let thermalState = ProcessInfo.processInfo.thermalState
+        let properties = Self.readIORegistryProperties(serviceName: "AppleSmartBattery").first
+        return SmartBatteryParser.parse(properties: properties, thermalState: thermalState)
+    }
+
+    private static func readIORegistryProperties(serviceName: String) -> [[String: Any]] {
         var iterator: io_iterator_t = 0
         let matchResult = IOServiceGetMatchingServices(
             kIOMainPortDefault,
-            IOServiceMatching("IOAccelerator"),
+            IOServiceMatching(serviceName),
             &iterator
         )
         guard matchResult == KERN_SUCCESS else {
-            return .unavailable
+            return []
         }
         defer { IOObjectRelease(iterator) }
 
+        var results: [[String: Any]] = []
         while true {
             let service = IOIteratorNext(iterator)
             guard service != 0 else { break }
@@ -127,39 +155,8 @@ public final class LiveTelemetryProvider: TelemetryProvider, Sendable {
                 continue
             }
 
-            let parsed = IOAcceleratorParser.parse(acceleratorProperties: dictionary)
-            if parsed.isAvailable {
-                return parsed
-            }
+            results.append(dictionary)
         }
-
-        return .unavailable
-    }
-
-    private func samplePowerAndThermals() -> PowerThermalMetrics {
-        let thermalState = ProcessInfo.processInfo.thermalState
-        let service = IOServiceGetMatchingService(
-            kIOMainPortDefault,
-            IOServiceMatching("AppleSmartBattery")
-        )
-        guard service != 0 else {
-            return SmartBatteryParser.parse(properties: nil, thermalState: thermalState)
-        }
-        defer { IOObjectRelease(service) }
-
-        var propertiesRef: Unmanaged<CFMutableDictionary>?
-        let propResult = IORegistryEntryCreateCFProperties(
-            service,
-            &propertiesRef,
-            kCFAllocatorDefault,
-            0
-        )
-        guard propResult == KERN_SUCCESS,
-              let dictionary = propertiesRef?.takeRetainedValue() as? [String: Any]
-        else {
-            return SmartBatteryParser.parse(properties: nil, thermalState: thermalState)
-        }
-
-        return SmartBatteryParser.parse(properties: dictionary, thermalState: thermalState)
+        return results
     }
 }

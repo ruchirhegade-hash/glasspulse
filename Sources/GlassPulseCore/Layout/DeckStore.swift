@@ -130,20 +130,27 @@ public final class DeckStore: Sendable {
         }
     }
 
-    /// Snaps `metric` to the saved Spot with `spotID`. If another visible Card already
-    /// occupies that Spot on the same display within `swapTolerance` points on both axes,
-    /// the two Cards swap ScreenPoints and the displaced Card's `MetricKind` is returned.
+    /// Snaps `metric` to the saved Spot with `spotID`, clamping the target point to `targetBounds`
+    /// when supplied (for example, if the Spot was saved on a larger or disconnected display).
+    /// If another visible Card already occupies that Spot on the same display within `swapTolerance`
+    /// points on both axes, the two Cards swap ScreenPoints and the displaced Card's `MetricKind` is returned.
     @discardableResult
     public func snapCard(
         _ metric: MetricKind,
         toSpotID spotID: UUID,
+        targetBounds: DisplayBounds? = nil,
+        cardSize: CardSize = .standard,
         swapTolerance: Double = 12
     ) -> MetricKind? {
         let tolerance = max(0, swapTolerance)
-        return state.withLock { deck in
+        return mutateAndPersist { deck in
             guard let spot = deck.spots.first(where: { $0.id == spotID }) else {
                 return nil
             }
+
+            let resolvedSpotPoint = targetBounds.map {
+                ScreenCoordinateConverter.clamp(spot.point, cardSize: cardSize, in: $0)
+            } ?? spot.point
 
             var movingCard = deck.cards[metric] ?? Self.defaultCard(for: metric, displayID: defaultDisplayID)
             let previousPoint = movingCard.point
@@ -152,12 +159,12 @@ public final class DeckStore: Sendable {
             for candidate in MetricKind.allCases where candidate != metric {
                 guard let candidateCard = deck.cards[candidate],
                       candidateCard.isVisible,
-                      candidateCard.point.displayID == spot.point.displayID
+                      candidateCard.point.displayID == resolvedSpotPoint.displayID
                 else {
                     continue
                 }
-                let dx = abs(candidateCard.point.x - spot.point.x)
-                let dy = abs(candidateCard.point.y - spot.point.y)
+                let dx = abs(candidateCard.point.x - resolvedSpotPoint.x)
+                let dy = abs(candidateCard.point.y - resolvedSpotPoint.y)
                 guard dx <= tolerance && dy <= tolerance else {
                     continue
                 }
@@ -167,7 +174,7 @@ public final class DeckStore: Sendable {
                 }
             }
 
-            movingCard.point = spot.point
+            movingCard.point = resolvedSpotPoint
             deck.cards[metric] = movingCard
 
             if let displacedMetric = occupant?.metric, var displacedCard = deck.cards[displacedMetric] {
@@ -175,7 +182,6 @@ public final class DeckStore: Sendable {
                 deck.cards[displacedMetric] = displacedCard
             }
 
-            try? Self.writeDeck(deck, to: storageURL)
             return occupant?.metric
         }
     }
@@ -186,13 +192,6 @@ public final class DeckStore: Sendable {
         let defaultCards = Deck.defaultDeck(displayID: displayID).cards
         mutateAndPersist { deck in
             deck.cards = defaultCards
-        }
-    }
-
-    /// Removes all saved Spots without moving any Cards and persists the updated Deck.
-    public func clearSpots() {
-        mutateAndPersist { deck in
-            deck.spots.removeAll()
         }
     }
 

@@ -20,18 +20,22 @@ final class GlassPulseController {
     /// without writing to disk on every pixel moved.
     private(set) var liveDragPoints: [MetricKind: ScreenPoint] = [:]
 
-    /// Fired whenever telemetry or Deck/Arrange state changes so the Menu Bar status item updates.
+    /// Fired whenever telemetry or Deck/Arrange state changes so the Menu Bar updates.
     @ObservationIgnored
     var onStatusChanged: (() -> Void)?
 
     @ObservationIgnored
     private var cardControllers: [MetricKind: DesktopCardWindowController] = [:]
     @ObservationIgnored
+    private var arrangeModeBannerController: ArrangeModeBannerController?
+    @ObservationIgnored
     private var telemetryTask: Task<Void, Never>?
     @ObservationIgnored
     private var screenObserver: (any NSObjectProtocol)?
     @ObservationIgnored
-    private var escapeKeyMonitor: Any?
+    private var localEscapeMonitor: Any?
+    @ObservationIgnored
+    private var globalEscapeMonitor: Any?
 
     init(
         telemetryEngine: TelemetryEngine = TelemetryEngine(),
@@ -55,7 +59,9 @@ final class GlassPulseController {
     func stop() {
         telemetryTask?.cancel()
         telemetryTask = nil
-        removeEscapeKeyMonitor()
+        removeEscapeKeyMonitors()
+        arrangeModeBannerController?.close()
+        arrangeModeBannerController = nil
 
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
@@ -109,12 +115,15 @@ final class GlassPulseController {
         liveDragPoints.removeAll()
 
         if active {
-            installEscapeKeyMonitor()
+            installEscapeKeyMonitors()
+            syncAllPanels()
+            showArrangeModeBanner()
         } else {
-            removeEscapeKeyMonitor()
+            removeEscapeKeyMonitors()
+            arrangeModeBannerController?.hide()
+            syncAllPanels()
         }
 
-        syncAllPanels()
         onStatusChanged?()
     }
 
@@ -166,8 +175,31 @@ final class GlassPulseController {
     func snapCard(_ metric: MetricKind, toSpotID spotID: UUID) {
         if !isCardVisible(metric) {
             deckStore.setCardVisible(metric, isVisible: true)
+            deck = deckStore.deck
         }
-        _ = deckStore.snapCard(metric, toSpotID: spotID)
+
+        let currentLayout = deck.cards[metric] ?? deckStore.cardLayout(for: metric)
+        let currentBounds = resolvedBounds(for: currentLayout.point.displayID)
+        let normalizedCurrent = ScreenCoordinateConverter.clamp(
+            currentLayout.point,
+            cardSize: .standard,
+            in: currentBounds
+        )
+        if normalizedCurrent != currentLayout.point {
+            deckStore.moveCard(metric, to: normalizedCurrent, bounds: currentBounds, cardSize: .standard)
+            deck = deckStore.deck
+        }
+
+        let targetBounds = deck.spots
+            .first(where: { $0.id == spotID })
+            .map { resolvedBounds(for: $0.point.displayID) }
+
+        _ = deckStore.snapCard(
+            metric,
+            toSpotID: spotID,
+            targetBounds: targetBounds,
+            cardSize: .standard
+        )
         liveDragPoints.removeAll()
         deck = deckStore.deck
         syncAllPanels()
@@ -188,6 +220,14 @@ final class GlassPulseController {
         telemetryTask?.cancel()
         telemetryTask = Task { @MainActor [weak self] in
             guard let self else { return }
+
+            // Allow a brief delta window after LiveTelemetryProvider.init() primes baseline CPU ticks
+            // so the first sample and sparkline entry never record an unprimed 0% / Idle 0% reading.
+            do {
+                try await Task.sleep(for: .milliseconds(150))
+            } catch {
+                return
+            }
 
             let initial = await self.telemetryEngine.snapshotOnce()
             guard !Task.isCancelled else { return }
@@ -220,16 +260,30 @@ final class GlassPulseController {
         for metric in MetricKind.allCases {
             syncPanel(for: metric)
         }
+        if isArrangeMode {
+            arrangeModeBannerController?.reposition(on: Self.primaryScreen())
+        }
     }
 
     private func syncPanel(for metric: MetricKind) {
-        let layout = deck.cards[metric] ?? deckStore.cardLayout(for: metric)
+        var layout = deck.cards[metric] ?? deckStore.cardLayout(for: metric)
         guard layout.isVisible else {
             cardControllers[metric]?.hide()
             return
         }
 
         let bounds = resolvedBounds(for: layout.point.displayID)
+        let normalizedPoint = ScreenCoordinateConverter.clamp(
+            layout.point,
+            cardSize: .standard,
+            in: bounds
+        )
+        if liveDragPoints[metric] == nil, normalizedPoint != layout.point {
+            deckStore.moveCard(metric, to: normalizedPoint, bounds: bounds, cardSize: .standard)
+            deck = deckStore.deck
+            layout = deck.cards[metric] ?? layout
+        }
+
         let origin = ScreenCoordinateConverter.appKitOrigin(
             for: layout.point,
             cardSize: .standard,
@@ -282,6 +336,9 @@ final class GlassPulseController {
         }
         controller.onFrameDragEnded = { [weak self] origin, reportedScreen in
             self?.handleCardDragEnded(metric: metric, origin: origin, reportedScreen: reportedScreen)
+        }
+        controller.onEscapePressed = { [weak self] in
+            self?.setArrangeMode(false)
         }
         cardControllers[metric] = controller
         return controller
@@ -375,23 +432,53 @@ final class GlassPulseController {
         }
     }
 
-    private func installEscapeKeyMonitor() {
-        guard escapeKeyMonitor == nil else { return }
-        escapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isArrangeMode else { return event }
-            if event.keyCode == 53 { // Escape key
-                self.setArrangeMode(false)
-                return nil
+    private func showArrangeModeBanner() {
+        let bannerController = arrangeModeBannerController ?? {
+            let created = ArrangeModeBannerController { [weak self] in
+                self?.setArrangeMode(false)
             }
-            return event
+            self.arrangeModeBannerController = created
+            return created
+        }()
+        bannerController.show(on: Self.primaryScreen())
+    }
+
+    private func installEscapeKeyMonitors() {
+        if localEscapeMonitor == nil {
+            localEscapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, self.isArrangeMode else { return event }
+                if event.keyCode == 53 { // Escape key
+                    self.setArrangeMode(false)
+                    return nil
+                }
+                return event
+            }
+        }
+
+        if globalEscapeMonitor == nil {
+            globalEscapeMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard event.keyCode == 53 else { return } // Escape key
+                Task { @MainActor [weak self] in
+                    guard let self, self.isArrangeMode else { return }
+                    self.setArrangeMode(false)
+                }
+            }
         }
     }
 
-    private func removeEscapeKeyMonitor() {
-        if let escapeKeyMonitor {
-            NSEvent.removeMonitor(escapeKeyMonitor)
-            self.escapeKeyMonitor = nil
+    private func removeEscapeKeyMonitors() {
+        if let localEscapeMonitor {
+            NSEvent.removeMonitor(localEscapeMonitor)
+            self.localEscapeMonitor = nil
         }
+        if let globalEscapeMonitor {
+            NSEvent.removeMonitor(globalEscapeMonitor)
+            self.globalEscapeMonitor = nil
+        }
+    }
+
+    static func primaryScreen() -> NSScreen? {
+        NSScreen.screens.first ?? NSScreen.main
     }
 
     static func displayID(for screen: NSScreen) -> String {
@@ -413,7 +500,7 @@ final class GlassPulseController {
     }
 
     static func primaryDisplayID() -> String {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else {
+        guard let screen = primaryScreen() else {
             return "main"
         }
         return displayID(for: screen)
@@ -423,7 +510,7 @@ final class GlassPulseController {
         if let exact = NSScreen.screens.first(where: { Self.displayID(for: $0) == displayID }) {
             return Self.displayBounds(for: exact)
         }
-        if let fallback = NSScreen.main ?? NSScreen.screens.first {
+        if let fallback = Self.primaryScreen() {
             return Self.displayBounds(for: fallback)
         }
         return DisplayBounds(
@@ -446,7 +533,7 @@ final class GlassPulseController {
         if let reportedScreen {
             return Self.displayBounds(for: reportedScreen)
         }
-        if let fallback = NSScreen.main ?? NSScreen.screens.first {
+        if let fallback = Self.primaryScreen() {
             return Self.displayBounds(for: fallback)
         }
         return DisplayBounds(

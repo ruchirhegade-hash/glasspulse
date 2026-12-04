@@ -222,8 +222,47 @@ struct DeckStoreTests {
         #expect(store.deck.cards[.power]?.point == outsideTolerancePoint)
     }
 
-    @Test("Resetting layout restores default Card visibility and positions while preserving saved Spots, and clearSpots removes Spots")
-    func resetLayoutAndClearSpots() {
+    @Test("Snapping a Card to a Spot from a larger or disconnected display clamps to targetBounds and still swaps occupants")
+    func snapCardClampsTargetSpotToResolvedBounds() {
+        let (dir, fileURL) = Self.makeTempStorageURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = DeckStore(storageURL: fileURL)
+        let laptopBounds = DisplayBounds(
+            displayID: "main",
+            visibleMinX: 0,
+            visibleMinY: 70,
+            visibleWidth: 1440,
+            visibleHeight: 805
+        )
+        // Spot saved on a large disconnected 4K external monitor
+        let externalSpot = store.saveSpot(
+            name: "4K Corner",
+            at: ScreenPoint(x: 3400, y: 1800, displayID: "disconnected-4k")
+        )
+        let expectedClamped = ScreenPoint(x: 1192, y: 657, displayID: "main")
+
+        let cpuOrigin = ScreenPoint(x: 24, y: 24, displayID: "main")
+        store.moveCard(.cpu, to: cpuOrigin, bounds: laptopBounds)
+        store.moveCard(.memory, to: expectedClamped, bounds: laptopBounds)
+
+        let swapped = store.snapCard(
+            .cpu,
+            toSpotID: externalSpot.id,
+            targetBounds: laptopBounds,
+            cardSize: .standard
+        )
+        #expect(swapped == .memory)
+        #expect(store.deck.cards[.cpu]?.point == expectedClamped)
+        #expect(store.deck.cards[.memory]?.point == cpuOrigin)
+
+        let reloaded = DeckStore(storageURL: fileURL)
+        #expect(reloaded.deck.cards[.cpu]?.point == expectedClamped)
+        #expect(reloaded.deck.cards[.memory]?.point == cpuOrigin)
+    }
+
+    @Test("Resetting layout restores default Card visibility and positions while preserving saved Spots")
+    func resetLayoutPreservesSpots() {
         let (dir, fileURL) = Self.makeTempStorageURL()
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -247,11 +286,5 @@ struct DeckStoreTests {
         let reloadedAfterReset = DeckStore(storageURL: fileURL)
         #expect(reloadedAfterReset.deck.cards == Deck.defaultDeck(displayID: "main").cards)
         #expect(reloadedAfterReset.deck.spots == [savedSpot])
-
-        // clearSpots removes all saved Spots and persists
-        store.clearSpots()
-        #expect(store.deck.spots.isEmpty)
-        let reloadedAfterClear = DeckStore(storageURL: fileURL)
-        #expect(reloadedAfterClear.deck.spots.isEmpty)
     }
 }

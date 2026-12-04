@@ -97,12 +97,19 @@ struct TelemetryEngineTests {
     func liveHardwareSmokeTest() async throws {
         let provider = LiveTelemetryProvider()
 
-        let baseline = provider.sample()
+        try await Task.sleep(for: .milliseconds(100))
+        let first = provider.sample()
+
+        #expect(first.cpu.coreCount > 0)
+        #expect((0.0...1.0).contains(first.cpu.totalUtilization))
+        #expect((0.0...1.0).contains(first.cpu.userUtilization))
+        #expect((0.0...1.0).contains(first.cpu.systemUtilization))
+        #expect(first.cpu.totalUtilization + first.cpu.idleUtilization > 0.5)
+
         try await Task.sleep(for: .milliseconds(50))
         let second = provider.sample()
 
-        #expect(baseline.cpu.coreCount > 0)
-        #expect(second.cpu.coreCount == baseline.cpu.coreCount)
+        #expect(second.cpu.coreCount == first.cpu.coreCount)
         #expect((0.0...1.0).contains(second.cpu.totalUtilization))
         #expect((0.0...1.0).contains(second.cpu.userUtilization))
         #expect((0.0...1.0).contains(second.cpu.systemUtilization))

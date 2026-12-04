@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Fixed geometry constants shared by frosted-glass Cards and their desktop panel hosts.
 enum CardMetrics {
-    static let width: CGFloat = 248
-    static let height: CGFloat = 148
+    static let width: CGFloat = CGFloat(CardSize.standard.width)
+    static let height: CGFloat = CGFloat(CardSize.standard.height)
     static let cornerRadius: CGFloat = 18
     static let size = CGSize(width: width, height: height)
 }
@@ -318,10 +318,10 @@ struct GlassCardView: View {
                     metric: .power
                 )
             } else {
-                let thermalLoad = sample.power.thermalLevel.normalizedLevel
+                let thermal = sample.power.thermalLevel
                 MetricRingView(
-                    progress: thermalLoad,
-                    valueText: "\(Int((thermalLoad * 100).rounded()))%",
+                    progress: thermal.normalizedLevel,
+                    valueText: Self.thermalRingLabel(thermal),
                     metric: .power
                 )
             }
@@ -385,12 +385,16 @@ struct GlassCardView: View {
                 .lineLimit(1)
 
         case .memory:
-            Text("Wired \(Self.formatOneDecimal(sample.memory.wiredGB))G · Comp \(Self.formatOneDecimal(sample.memory.compressedGB))G")
-                .font(.system(size: 10, weight: .regular, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            Text(
+                "Act \(Self.formatOneDecimal(sample.memory.activeGB)) · "
+                    + "Wrd \(Self.formatOneDecimal(sample.memory.wiredGB)) · "
+                    + "Cmp \(Self.formatOneDecimal(sample.memory.compressedGB)) GB"
+            )
+            .font(.system(size: 9.5, weight: .regular, design: .rounded))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
 
         case .gpu:
             if sample.gpu.isAvailable {
@@ -531,7 +535,7 @@ struct GlassCardView: View {
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundStyle(.green)
             } else {
-                Text(Self.formattedCoordinate(screenPoint))
+                Text(ScreenCoordinateConverter.formatCoordinates(screenPoint))
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(.primary.opacity(0.95))
@@ -677,16 +681,25 @@ struct GlassCardView: View {
         return status
     }
 
+    private static func thermalRingLabel(_ level: ThermalLevel) -> String {
+        switch level {
+        case .nominal:
+            "NOM"
+        case .fair:
+            "FAIR"
+        case .serious:
+            "HOT"
+        case .critical:
+            "CRIT"
+        }
+    }
+
     private static func formatOneDecimal(_ value: Double) -> String {
         let safe = value.isFinite ? value : 0.0
         return String(format: "%.1f", safe)
     }
 
-    static func formattedCoordinate(_ point: ScreenPoint) -> String {
-        "(\(Int(point.x.rounded())), \(Int(point.y.rounded())))"
-    }
-
     private static func spotMenuLabel(_ spot: Spot) -> String {
-        "\(spot.name) · \(formattedCoordinate(spot.point))"
+        "\(spot.name) · \(ScreenCoordinateConverter.formatCoordinates(spot.point))"
     }
 }

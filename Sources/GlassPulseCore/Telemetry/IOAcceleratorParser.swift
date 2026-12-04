@@ -16,16 +16,16 @@ public enum IOAcceleratorParser {
             return .unavailable
         }
 
-        let devicePercent = doubleValue(stats["Device Utilization %"])
-        let rendererPercent = doubleValue(stats["Renderer Utilization %"])
-        let tilerPercent = doubleValue(stats["Tiler Utilization %"])
+        let devicePercent = IORegistryValue.doubleValue(stats["Device Utilization %"])
+        let rendererPercent = IORegistryValue.doubleValue(stats["Renderer Utilization %"])
+        let tilerPercent = IORegistryValue.doubleValue(stats["Tiler Utilization %"])
 
         guard let primaryPercent = devicePercent ?? rendererPercent else {
             return .unavailable
         }
 
-        let inUseMemory = uint64Value(stats["In use system memory"])
-        let allocatedMemory = uint64Value(stats["Alloc system memory"])
+        let inUseMemory = IORegistryValue.uint64Value(stats["In use system memory"])
+        let allocatedMemory = IORegistryValue.uint64Value(stats["Alloc system memory"])
 
         return GPUMetrics(
             isAvailable: true,
@@ -35,19 +35,6 @@ public enum IOAcceleratorParser {
             inUseMemoryBytes: inUseMemory,
             allocatedMemoryBytes: allocatedMemory
         )
-    }
-
-    private static func doubleValue(_ raw: Any?) -> Double? {
-        guard let number = raw as? NSNumber else { return nil }
-        let value = number.doubleValue
-        return value.isFinite ? value : nil
-    }
-
-    private static func uint64Value(_ raw: Any?) -> UInt64? {
-        guard let number = raw as? NSNumber else { return nil }
-        let signed = number.int64Value
-        guard signed >= 0 else { return nil }
-        return number.uint64Value
     }
 
     private static func clampUnit(_ value: Double) -> Double {

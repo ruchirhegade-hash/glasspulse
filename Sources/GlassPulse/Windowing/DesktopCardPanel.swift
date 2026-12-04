@@ -20,6 +20,9 @@ final class DesktopCardPanel: NSPanel {
     /// Fired once when an interactive drag settles so the coordinator can persist the final Screen Point.
     var onFrameDragEnded: ((NSPoint, NSScreen?) -> Void)?
 
+    /// Fired when Escape is pressed while this Card panel is key in Arrange Mode.
+    var onEscapePressed: (() -> Void)?
+
     private var isArrangeModeActive = false
     private var isSuppressingMoveCallbacks = false
     private var isTrackingInteractiveDrag = false
@@ -60,6 +63,19 @@ final class DesktopCardPanel: NSPanel {
 
     override var canBecomeMain: Bool {
         false
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        guard isArrangeModeActive else { return }
+        onEscapePressed?()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if isArrangeModeActive, event.keyCode == 53 { // Escape key
+            onEscapePressed?()
+            return
+        }
+        super.keyDown(with: event)
     }
 
     /// Updates window level, click-through behavior, and interactive dragging for the current Deck state.
@@ -162,6 +178,12 @@ final class DesktopCardWindowController: NSObject, NSWindowDelegate {
         }
     }
 
+    var onEscapePressed: (() -> Void)? {
+        didSet {
+            panel.onEscapePressed = onEscapePressed
+        }
+    }
+
     var isVisible: Bool {
         panel.isVisible
     }
@@ -186,13 +208,6 @@ final class DesktopCardWindowController: NSObject, NSWindowDelegate {
 
         panel.contentView = hostingView
         panel.delegate = self
-    }
-
-    convenience init(
-        metric: MetricKind,
-        initialOrigin: NSPoint = .zero
-    ) {
-        self.init(metric: metric, initialOrigin: initialOrigin, rootView: EmptyView())
     }
 
     /// Updates the SwiftUI root view in place without recreating the underlying `NSPanel`.
