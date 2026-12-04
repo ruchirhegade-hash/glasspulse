@@ -1,0 +1,102 @@
+import Foundation
+
+/// Represents a display's identifier and its AppKit visible frame (below the menu bar
+/// and clear of the Dock) in global screen points.
+public struct DisplayBounds: Codable, Hashable, Sendable {
+    public var displayID: String
+    public var visibleMinX: Double
+    public var visibleMinY: Double
+    public var visibleWidth: Double
+    public var visibleHeight: Double
+
+    public init(
+        displayID: String,
+        visibleMinX: Double,
+        visibleMinY: Double,
+        visibleWidth: Double,
+        visibleHeight: Double
+    ) {
+        self.displayID = displayID
+        self.visibleMinX = visibleMinX
+        self.visibleMinY = visibleMinY
+        self.visibleWidth = visibleWidth
+        self.visibleHeight = visibleHeight
+    }
+}
+
+/// Dimensions of a desktop Card in points.
+public struct CardSize: Codable, Hashable, Sendable {
+    public var width: Double
+    public var height: Double
+
+    public static let standard = CardSize(width: 248, height: 148)
+
+    public init(width: Double, height: Double) {
+        self.width = width
+        self.height = height
+    }
+}
+
+/// Pure bidirectional converter between top-left visible-frame ScreenPoints and
+/// AppKit bottom-left global window origins, with visible-frame clamping.
+public enum ScreenCoordinateConverter {
+    /// Clamps a ScreenPoint so a Card of `cardSize` stays completely within `bounds`,
+    /// rounding to whole points for clean coordinate badges.
+    public static func clamp(
+        _ point: ScreenPoint,
+        cardSize: CardSize = .standard,
+        in bounds: DisplayBounds
+    ) -> ScreenPoint {
+        let maxX = max(0, bounds.visibleWidth - cardSize.width)
+        let maxY = max(0, bounds.visibleHeight - cardSize.height)
+
+        let x = clampAxis(point.x, max: maxX)
+        let y = clampAxis(point.y, max: maxY)
+
+        return ScreenPoint(x: x, y: y, displayID: bounds.displayID)
+    }
+
+    /// Converts a top-left visible-frame ScreenPoint to an AppKit bottom-left global window origin.
+    public static func appKitOrigin(
+        for screenPoint: ScreenPoint,
+        cardSize: CardSize = .standard,
+        in bounds: DisplayBounds
+    ) -> (x: Double, y: Double) {
+        let clamped = clamp(screenPoint, cardSize: cardSize, in: bounds)
+        let originX = bounds.visibleMinX + clamped.x
+        let originY = bounds.visibleMinY + bounds.visibleHeight - clamped.y - cardSize.height
+        return (x: originX, y: originY)
+    }
+
+    /// Converts an AppKit bottom-left global window origin back to a clamped top-left
+    /// visible-frame ScreenPoint.
+    public static func screenPoint(
+        fromAppKitOriginX originX: Double,
+        originY: Double,
+        cardSize: CardSize = .standard,
+        in bounds: DisplayBounds
+    ) -> ScreenPoint {
+        let rawX = originX - bounds.visibleMinX
+        let rawY = bounds.visibleMinY + bounds.visibleHeight - originY - cardSize.height
+        return clamp(
+            ScreenPoint(x: rawX, y: rawY, displayID: bounds.displayID),
+            cardSize: cardSize,
+            in: bounds
+        )
+    }
+
+    /// Formats a ScreenPoint as a clean integer coordinate string such as `"(24, 48)"`.
+    public static func formatCoordinates(_ point: ScreenPoint) -> String {
+        let x = point.x.isFinite ? Int(point.x.rounded()) : 0
+        let y = point.y.isFinite ? Int(point.y.rounded()) : 0
+        return "(\(x), \(y))"
+    }
+
+    private static func clampAxis(_ value: Double, max upperBound: Double) -> Double {
+        guard !value.isNaN else { return 0 }
+        let clamped = min(upperBound, max(0, value))
+        let rounded = clamped.rounded()
+        let fitted = rounded > upperBound ? floor(upperBound) : rounded
+        return fitted == 0 ? 0 : fitted
+    }
+}
