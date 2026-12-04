@@ -32,9 +32,6 @@ struct CardPalette: Equatable, Sendable {
     let controlAccentFill: Color
     let controlAccentBorder: Color
 
-    let resizeGrip: Color
-    let resizeGripActive: Color
-
     static let monochrome = CardPalette(theme: .monochrome)
 
     init(theme: CardColorTheme = .monochrome) {
@@ -67,9 +64,6 @@ struct CardPalette: Equatable, Sendable {
             self.controlFill = Color.white.opacity(0.11)
             self.controlAccentFill = tint.opacity(0.20)
             self.controlAccentBorder = tint.opacity(0.42)
-
-            self.resizeGrip = tint.opacity(0.65)
-            self.resizeGripActive = tint.opacity(0.95)
         } else {
             self.isMonochrome = true
             self.foreground = Color.white.opacity(0.92)
@@ -95,9 +89,6 @@ struct CardPalette: Equatable, Sendable {
             self.controlFill = Color.white.opacity(0.11)
             self.controlAccentFill = Color.white.opacity(0.18)
             self.controlAccentBorder = Color.white.opacity(0.32)
-
-            self.resizeGrip = Color.white.opacity(0.52)
-            self.resizeGripActive = Color.white.opacity(0.90)
         }
     }
 }
@@ -142,25 +133,6 @@ struct MetricRingView: View {
         self.diameter = diameter
         self.lineWidth = lineWidth
         self.isDimmed = isDimmed
-    }
-
-    init(
-        progress: Double,
-        valueText: String,
-        metric _: MetricKind,
-        palette: CardPalette = .monochrome,
-        diameter: CGFloat = 52,
-        lineWidth: CGFloat = 5,
-        isDimmed: Bool = false
-    ) {
-        self.init(
-            progress: progress,
-            valueText: valueText,
-            palette: palette,
-            diameter: diameter,
-            lineWidth: lineWidth,
-            isDimmed: isDimmed
-        )
     }
 
     private var clampedProgress: Double {

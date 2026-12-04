@@ -310,6 +310,7 @@ final class GlassPulseController {
             metric,
             toSpotID: spotID,
             targetBounds: targetBounds,
+            sourceBounds: currentBounds,
             cardSize: currentSize
         )
         activeDragPoints.removeAll()

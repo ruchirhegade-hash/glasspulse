@@ -548,18 +548,18 @@ struct GlassCardView: View {
             Group {
                 if isSingleRow {
                     HStack(spacing: 5) {
-                        coordinateAndSizeBadge(liveSize: liveSize, compact: false)
+                        coordinateBadge(liveSize: liveSize, compact: false)
                         Spacer(minLength: 4)
                         arrangeActionButtons(iconOnly: false)
                     }
                 } else {
                     VStack(spacing: isUltraCompact ? 3 : 4) {
                         if isUltraCompact {
-                            coordinateAndSizeBadge(liveSize: liveSize, compact: true)
+                            coordinateBadge(liveSize: liveSize, compact: true)
                                 .frame(maxWidth: .infinity)
                         } else {
                             HStack(spacing: 4) {
-                                coordinateOnlyBadge
+                                coordinateBadge()
                                 Spacer(minLength: 2)
                                 dimensionsBadge(liveSize: liveSize)
                             }
@@ -668,52 +668,37 @@ struct GlassCardView: View {
         .help("Snap this Card to a saved Spot")
     }
 
-    private func coordinateAndSizeBadge(liveSize: CardSize, compact: Bool) -> some View {
-        HStack(spacing: 3) {
-            if showCopiedFeedback {
-                Image(systemName: "checkmark")
-                    .font(.system(size: compact ? 8 : 9, weight: .semibold))
-                    .foregroundStyle(palette.foreground)
-                Text("Copied")
-                    .font(.system(size: compact ? 9 : 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(palette.foreground)
-            } else {
-                Text("\(ScreenCoordinateConverter.formatCoordinates(screenPoint)) · \(liveSize.formattedDimensions)")
-                    .font(.system(size: compact ? 8.5 : 9.5, weight: .semibold, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(palette.foreground)
-            }
+    private func coordinateBadge(liveSize: CardSize? = nil, compact: Bool = false) -> some View {
+        let formattedPoint = ScreenCoordinateConverter.formatCoordinates(screenPoint)
+        let labelText = if let liveSize {
+            "\(formattedPoint) · \(liveSize.formattedDimensions)"
+        } else {
+            formattedPoint
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.68)
-        .padding(.horizontal, compact ? 5 : 6)
-        .frame(height: compact ? 16 : 20)
-        .background(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .fill(showCopiedFeedback ? palette.controlAccentFill : Color.black.opacity(0.22))
-        )
-    }
+        let iconSize: CGFloat = compact ? 8 : (liveSize == nil ? 8.5 : 9)
+        let copiedSize: CGFloat = compact ? 9 : (liveSize == nil ? 9.5 : 10)
+        let valueSize: CGFloat = compact ? 8.5 : 9.5
+        let badgeHeight: CGFloat = compact ? 16 : (liveSize == nil ? 18 : 20)
 
-    private var coordinateOnlyBadge: some View {
-        HStack(spacing: 3) {
+        return HStack(spacing: 3) {
             if showCopiedFeedback {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 8.5, weight: .semibold))
+                    .font(.system(size: iconSize, weight: .semibold))
                     .foregroundStyle(palette.foreground)
                 Text("Copied")
-                    .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                    .font(.system(size: copiedSize, weight: .semibold, design: .rounded))
                     .foregroundStyle(palette.foreground)
             } else {
-                Text(ScreenCoordinateConverter.formatCoordinates(screenPoint))
-                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+                Text(labelText)
+                    .font(.system(size: valueSize, weight: .semibold, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(palette.foreground)
             }
         }
         .lineLimit(1)
-        .minimumScaleFactor(0.75)
-        .padding(.horizontal, 6)
-        .frame(height: 18)
+        .minimumScaleFactor(liveSize == nil ? 0.75 : 0.68)
+        .padding(.horizontal, compact ? 5 : 6)
+        .frame(height: badgeHeight)
         .background(
             RoundedRectangle(cornerRadius: 5, style: .continuous)
                 .fill(showCopiedFeedback ? palette.controlAccentFill : Color.black.opacity(0.22))

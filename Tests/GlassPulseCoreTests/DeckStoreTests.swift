@@ -447,6 +447,77 @@ struct DeckStoreTests {
         #expect(store.deck.cards[.memory]?.size == .compact)
     }
 
+    @Test("Snapping mixed-size Cards at screen edges detects occupants by raw/clamped spot and clamps displaced Large Card on swap")
+    func snapCardMixedSizeEdgeOccupantDetectionAndClamping() {
+        let (dir, fileURL) = Self.makeTempStorageURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = DeckStore(storageURL: fileURL)
+        let bounds = DisplayBounds(
+            displayID: "main",
+            visibleMinX: 0,
+            visibleMinY: 70,
+            visibleWidth: 1440,
+            visibleHeight: 805
+        )
+
+        // Compact Card (184x104) parked at bottom-right edge (1256, 701); Large Card (320x192) at top-left.
+        store.resizeCard(.memory, to: .compact, bounds: bounds)
+        store.resizeCard(.cpu, to: .large, bounds: bounds)
+
+        let compactBottomRight = ScreenPoint(x: 1256, y: 701, displayID: "main")
+        let cpuTopLeft = ScreenPoint(x: 24, y: 24, displayID: "main")
+        store.moveCard(.memory, to: compactBottomRight, bounds: bounds)
+        store.moveCard(.cpu, to: cpuTopLeft, bounds: bounds)
+
+        // Spot saved at Compact Card's bottom-right edge (1256, 701)
+        let cornerSpot = store.saveSpot(name: "Bottom Right", at: compactBottomRight)
+
+        // 1. Snapping Large CPU to Compact's edge Spot detects Compact Memory (via raw spot) and swaps cleanly!
+        let firstDisplaced = store.snapCard(.cpu, toSpotID: cornerSpot.id, targetBounds: bounds)
+        #expect(firstDisplaced == .memory)
+        #expect(store.deck.cards[.cpu]?.point == ScreenPoint(x: 1120, y: 613, displayID: "main"))
+        #expect(store.deck.cards[.memory]?.point == cpuTopLeft)
+
+        // 2. Move Compact Memory to top-right edge (1256, 24) where a Large Card would overflow right edge.
+        let compactTopRight = ScreenPoint(x: 1256, y: 24, displayID: "main")
+        store.moveCard(.memory, to: compactTopRight, bounds: bounds)
+
+        // Snapping Compact Memory back to cornerSpot detects Large CPU sitting at (1120, 613)
+        // (via spot clamped to CPU's Large size), AND clamps Large CPU's swapped point from (1256, 24) to (1120, 24)!
+        let secondDisplaced = store.snapCard(.memory, toSpotID: cornerSpot.id, targetBounds: bounds)
+        #expect(secondDisplaced == .cpu)
+        #expect(store.deck.cards[.memory]?.point == compactBottomRight)
+        #expect(store.deck.cards[.cpu]?.point == ScreenPoint(x: 1120, y: 24, displayID: "main"))
+
+        // 3. Cross-display swap with explicit sourceBounds clamps displaced Large Card onto the source display!
+        let secondaryBounds = DisplayBounds(
+            displayID: "display-2",
+            visibleMinX: -1280,
+            visibleMinY: 0,
+            visibleWidth: 1280,
+            visibleHeight: 720
+        )
+        store.resizeCard(.gpu, to: .compact, bounds: secondaryBounds)
+        store.resizeCard(.power, to: .large, bounds: bounds)
+        // Compact GPU at bottom-right edge of secondary display (1280 - 184 = 1096, 720 - 104 = 616)
+        store.moveCard(.gpu, to: ScreenPoint(x: 1096, y: 616, displayID: "display-2"), bounds: secondaryBounds)
+        // Large Power occupying a Spot on main display
+        let mainMidSpot = store.saveSpot(name: "Main Mid", at: ScreenPoint(x: 500, y: 300, displayID: "main"))
+        store.moveCard(.power, to: mainMidSpot.point, bounds: bounds)
+
+        let crossDisplaced = store.snapCard(
+            .gpu,
+            toSpotID: mainMidSpot.id,
+            targetBounds: bounds,
+            sourceBounds: secondaryBounds
+        )
+        #expect(crossDisplaced == .power)
+        #expect(store.deck.cards[.gpu]?.point == mainMidSpot.point)
+        // Displaced Large Power (320x192) clamped to secondary display: (1280 - 320 = 960, 720 - 192 = 528)
+        #expect(store.deck.cards[.power]?.point == ScreenPoint(x: 960, y: 528, displayID: "display-2"))
+    }
+
     @Test("DeckStore migrates an existing v1 deck.json file on disk without losing Spots or positions")
     func loadsLegacyV1DeckFileFromDisk() throws {
         let (dir, fileURL) = Self.makeTempStorageURL()

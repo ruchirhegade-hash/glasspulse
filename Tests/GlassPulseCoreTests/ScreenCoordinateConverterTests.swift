@@ -196,4 +196,77 @@ struct ScreenCoordinateConverterTests {
         #expect(CardSize(width: 184.4, height: 103.6).formattedDimensions == "184×104")
         #expect(CardSize(width: .nan, height: .infinity).formattedDimensions == "248×148")
     }
+
+    @Test("resizedAppKitRect preserves top-left anchor, clamps min/max size, and clamps inside right/bottom and compact display edges")
+    func resizedAppKitRectAnchoringAndClamping() {
+        let primary = DisplayBounds(
+            displayID: "main",
+            visibleMinX: 0,
+            visibleMinY: 70,
+            visibleWidth: 1440,
+            visibleHeight: 805
+        )
+
+        // Normal resize keeps top-left corner (100, 800) anchored
+        let normal = ScreenCoordinateConverter.resizedAppKitRect(
+            anchorMinX: 100,
+            anchorTopY: 800,
+            requestedWidth: 300,
+            requestedHeight: 200,
+            in: primary
+        )
+        #expect(normal == AppKitRect(originX: 100, originY: 600, width: 300, height: 200))
+        #expect(normal.originY + normal.height == 800)
+
+        // Below minimum clamps to CardSize.minimum while keeping top-left anchored
+        let belowMin = ScreenCoordinateConverter.resizedAppKitRect(
+            anchorMinX: 100,
+            anchorTopY: 800,
+            requestedWidth: 40,
+            requestedHeight: 20,
+            in: primary
+        )
+        #expect(belowMin == AppKitRect(originX: 100, originY: 716, width: 156, height: 84))
+        #expect(belowMin.originY + belowMin.height == 800)
+
+        // Above maximum clamps to CardSize.maximum while keeping top-left anchored
+        let aboveMax = ScreenCoordinateConverter.resizedAppKitRect(
+            anchorMinX: 100,
+            anchorTopY: 800,
+            requestedWidth: 800,
+            requestedHeight: 600,
+            in: primary
+        )
+        #expect(aboveMax == AppKitRect(originX: 100, originY: 520, width: 420, height: 280))
+        #expect(aboveMax.originY + aboveMax.height == 800)
+
+        // Expanding near right and bottom edges slides origin inward so the Card stays inside visibleFrame
+        let edgeClamped = ScreenCoordinateConverter.resizedAppKitRect(
+            anchorMinX: 1200,
+            anchorTopY: 220,
+            requestedWidth: 320,
+            requestedHeight: 192,
+            in: primary
+        )
+        #expect(edgeClamped == AppKitRect(originX: 1120, originY: 70, width: 320, height: 192))
+        #expect(edgeClamped.originX + edgeClamped.width == 1440)
+        #expect(edgeClamped.originY == primary.visibleMinY)
+
+        // Display smaller than CardSize.maximum caps size to display visibleWidth/visibleHeight
+        let smallDisplay = DisplayBounds(
+            displayID: "small",
+            visibleMinX: -300,
+            visibleMinY: 40,
+            visibleWidth: 300,
+            visibleHeight: 200
+        )
+        let cappedToDisplay = ScreenCoordinateConverter.resizedAppKitRect(
+            anchorMinX: -280,
+            anchorTopY: 220,
+            requestedWidth: 420,
+            requestedHeight: 280,
+            in: smallDisplay
+        )
+        #expect(cappedToDisplay == AppKitRect(originX: -300, originY: 40, width: 300, height: 200))
+    }
 }

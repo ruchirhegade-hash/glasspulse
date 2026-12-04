@@ -96,8 +96,33 @@ final class SettingsViewModel {
 /// Appearance, Card Size, Saved Spots, and Supervisor (Launch at Login & Keep Alive).
 /// Styled in pure neutral monochrome frosted glass with zero colored glow.
 struct SettingsView: View {
+    private enum SizeTarget: Hashable, Identifiable {
+        case all
+        case card(MetricKind)
+
+        var id: Self { self }
+
+        var title: String {
+            switch self {
+            case .all:
+                return "All Cards"
+            case .card(.cpu):
+                return "CPU"
+            case .card(.memory):
+                return "Memory"
+            case .card(.gpu):
+                return "GPU"
+            case .card(.power):
+                return "Power"
+            }
+        }
+
+        static let allTargets: [SizeTarget] = [.all] + MetricKind.allCases.map { .card($0) }
+    }
+
     @Bindable var viewModel: SettingsViewModel
 
+    @State private var selectedSizeTarget: SizeTarget = .all
     @State private var isDraggingWidth = false
     @State private var isDraggingHeight = false
     @State private var draftWidth: Double = CardSize.standard.width
@@ -142,7 +167,13 @@ struct SettingsView: View {
         .onAppear {
             syncLocalControlsFromSnapshot()
         }
-        .onChange(of: referenceCardSize) { _, newSize in
+        .onChange(of: selectedSizeTarget) { _, _ in
+            isDraggingWidth = false
+            isDraggingHeight = false
+            draftWidth = selectedTargetCardSize.width
+            draftHeight = selectedTargetCardSize.height
+        }
+        .onChange(of: selectedTargetCardSize) { _, newSize in
             if !isDraggingWidth {
                 draftWidth = newSize.width
             }
@@ -439,8 +470,9 @@ struct SettingsView: View {
                     .help("Choose a size preset for the \(metric.title) Card")
                 }
             } else {
-                Text("Hidden")
+                Text("Hidden · \(layout.size.formattedDimensions)")
                     .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.tertiary)
                     .padding(.horizontal, 4)
             }
@@ -643,21 +675,47 @@ struct SettingsView: View {
 
     private var cardSizeSection: some View {
         let activeSize = CardSize(width: activeWidth, height: activeHeight).clamped()
-        let headerDetail = uniformCardSize?.formattedDimensions ?? "Mixed sizes"
+        let headerDetail: String = switch selectedSizeTarget {
+        case .all:
+            uniformCardSize?.formattedDimensions ?? "Mixed sizes"
+        case .card(let metric):
+            "\(metric.title) · \(cardLayout(for: metric).size.formattedDimensions)"
+        }
+        let matchingPresetSize: CardSize? = switch selectedSizeTarget {
+        case .all:
+            uniformCardSize
+        case .card(let metric):
+            cardLayout(for: metric).size
+        }
 
         return VStack(alignment: .leading, spacing: 8) {
             sectionHeader(title: "Card Size", detail: headerDetail)
 
             sectionContainer {
                 VStack(alignment: .leading, spacing: 0) {
+                    // Target picker (All Cards or individual Card)
+                    Picker("Target Card", selection: $selectedSizeTarget) {
+                        ForEach(SizeTarget.allTargets) { target in
+                            Text(target.title)
+                                .tag(target)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .padding(.horizontal, 12)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
+
+                    rowDivider
+
                     // Size presets
                     HStack(spacing: 8) {
                         ForEach(Self.sizePresets, id: \.title) { preset in
-                            let isSelected = uniformCardSize == preset.size
+                            let isSelected = matchingPresetSize == preset.size
                             Button {
                                 draftWidth = preset.size.width
                                 draftHeight = preset.size.height
-                                actions.onResizeAllCards(preset.size)
+                                applySizeToSelectedTarget(preset.size)
                             } label: {
                                 VStack(spacing: 2) {
                                     Text(preset.title)
@@ -707,7 +765,7 @@ struct SettingsView: View {
                                     draftWidth = rounded
                                     if rounded != previous || !isDraggingWidth {
                                         let target = CardSize(width: rounded, height: activeHeight).clamped()
-                                        actions.onResizeAllCards(target)
+                                        applySizeToSelectedTarget(target)
                                     }
                                 }
                             ),
@@ -716,8 +774,8 @@ struct SettingsView: View {
                                 isDraggingWidth = editing
                                 if !editing {
                                     let target = CardSize(width: draftWidth, height: activeHeight).clamped()
-                                    if target != referenceCardSize {
-                                        actions.onResizeAllCards(target)
+                                    if target != selectedTargetCardSize {
+                                        applySizeToSelectedTarget(target)
                                     }
                                 }
                             }
@@ -734,7 +792,7 @@ struct SettingsView: View {
                                     draftHeight = rounded
                                     if rounded != previous || !isDraggingHeight {
                                         let target = CardSize(width: activeWidth, height: rounded).clamped()
-                                        actions.onResizeAllCards(target)
+                                        applySizeToSelectedTarget(target)
                                     }
                                 }
                             ),
@@ -743,14 +801,14 @@ struct SettingsView: View {
                                 isDraggingHeight = editing
                                 if !editing {
                                     let target = CardSize(width: activeWidth, height: draftHeight).clamped()
-                                    if target != referenceCardSize {
-                                        actions.onResizeAllCards(target)
+                                    if target != selectedTargetCardSize {
+                                        applySizeToSelectedTarget(target)
                                     }
                                 }
                             }
                         )
 
-                        Text("Sliders update all Cards live. Individual Cards can also be corner-resized directly in Arrange Mode.")
+                        Text(sizeSectionCaption)
                             .font(.system(size: 11, weight: .regular, design: .rounded))
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1149,12 +1207,40 @@ struct SettingsView: View {
         return cardLayout(for: .cpu).size
     }
 
+    private var selectedTargetCardSize: CardSize {
+        switch selectedSizeTarget {
+        case .all:
+            return referenceCardSize
+        case .card(let metric):
+            return cardLayout(for: metric).size
+        }
+    }
+
+    private var sizeSectionCaption: String {
+        switch selectedSizeTarget {
+        case .all:
+            return "Presets and sliders update all Cards live. Choose a specific Card above or corner-resize in Arrange Mode."
+        case .card(let metric):
+            return "Presets and sliders update the \(metric.title) Card live. You can also corner-resize it in Arrange Mode."
+        }
+    }
+
+    private func applySizeToSelectedTarget(_ size: CardSize) {
+        let clamped = size.clamped()
+        switch selectedSizeTarget {
+        case .all:
+            actions.onResizeAllCards(clamped)
+        case .card(let metric):
+            actions.onResizeCard(metric, clamped)
+        }
+    }
+
     private var activeWidth: Double {
-        isDraggingWidth ? draftWidth : referenceCardSize.width
+        isDraggingWidth ? draftWidth : selectedTargetCardSize.width
     }
 
     private var activeHeight: Double {
-        isDraggingHeight ? draftHeight : referenceCardSize.height
+        isDraggingHeight ? draftHeight : selectedTargetCardSize.height
     }
 
     private var isCustomThemeSelected: Bool {
@@ -1186,8 +1272,8 @@ struct SettingsView: View {
     }
 
     private func syncLocalControlsFromSnapshot() {
-        draftWidth = referenceCardSize.width
-        draftHeight = referenceCardSize.height
+        draftWidth = selectedTargetCardSize.width
+        draftHeight = selectedTargetCardSize.height
         syncCustomColor(from: appearance.colorTheme)
     }
 
@@ -1220,27 +1306,11 @@ struct SettingsView: View {
     // MARK: - Telemetry Readout Formatting
 
     private func compactMetricReadout(for metric: MetricKind) -> String {
-        guard snapshot.hasReceivedLiveSample else { return "--" }
-        let sample = snapshot.sample
-        switch metric {
-        case .cpu:
-            return "\(Int(sample.cpu.totalPercent.rounded()))%"
-        case .memory:
-            return "\(Int(sample.memory.percent.rounded()))%"
-        case .gpu:
-            return sample.gpu.isAvailable ? "\(Int(sample.gpu.devicePercent.rounded()))%" : "N/A"
-        case .power:
-            if let watts = sample.power.systemPowerWatts {
-                return String(format: "%.0fW", watts)
-            }
-            if let battery = sample.power.batteryPercent {
-                return "\(Int(battery.rounded()))%"
-            }
-            if let temp = sample.power.temperatureCelsius {
-                return String(format: "%.0f°C", temp)
-            }
-            return sample.power.thermalLevel.label
-        }
+        MetricReadoutFormatter.compactReadout(
+            for: metric,
+            in: snapshot.sample,
+            hasReceivedLiveSample: snapshot.hasReceivedLiveSample
+        )
     }
 
     private func secondaryMetricSummary(for metric: MetricKind) -> String {

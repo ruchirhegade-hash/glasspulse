@@ -108,7 +108,13 @@ struct MenuBarPopoverView: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    Text(compactMetricReadout(for: metric))
+                    Text(
+                        MetricReadoutFormatter.compactReadout(
+                            for: metric,
+                            in: controller.snapshot.sample,
+                            hasReceivedLiveSample: controller.hasReceivedLiveSample
+                        )
+                    )
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(.primary)
@@ -552,29 +558,5 @@ struct MenuBarPopoverView: View {
             .foregroundStyle(.secondary)
             .tracking(0.5)
             .padding(.horizontal, 2)
-    }
-
-    private func compactMetricReadout(for metric: MetricKind) -> String {
-        guard controller.hasReceivedLiveSample else { return "--" }
-        let sample = controller.snapshot.sample
-        switch metric {
-        case .cpu:
-            return "\(Int(sample.cpu.totalPercent.rounded()))%"
-        case .memory:
-            return "\(Int(sample.memory.percent.rounded()))%"
-        case .gpu:
-            return sample.gpu.isAvailable ? "\(Int(sample.gpu.devicePercent.rounded()))%" : "N/A"
-        case .power:
-            if let watts = sample.power.systemPowerWatts {
-                return String(format: "%.0fW", watts)
-            }
-            if let battery = sample.power.batteryPercent {
-                return "\(Int(battery.rounded()))%"
-            }
-            if let temp = sample.power.temperatureCelsius {
-                return String(format: "%.0f°C", temp)
-            }
-            return sample.power.thermalLevel.label
-        }
     }
 }

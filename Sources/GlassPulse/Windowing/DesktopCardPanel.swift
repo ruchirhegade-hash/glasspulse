@@ -463,7 +463,7 @@ private final class CardResizeHandleView: NSView {
     private struct ResizeSession {
         let initialMouseLocation: NSPoint
         let initialFrame: NSRect
-        let visibleFrame: NSRect?
+        let displayBounds: DisplayBounds
         var didResize: Bool
     }
 
@@ -553,11 +553,19 @@ private final class CardResizeHandleView: NSView {
             ?? NSScreen.screens.first(where: { $0.frame.intersects(startFrame) })
             ?? NSScreen.main
             ?? NSScreen.screens.first
+        let bounds = activeScreen.map(GlassPulseController.displayBounds(for:))
+            ?? DisplayBounds(
+                displayID: "main",
+                visibleMinX: 0,
+                visibleMinY: 0,
+                visibleWidth: 1440,
+                visibleHeight: 900
+            )
 
         activeSession = ResizeSession(
             initialMouseLocation: NSEvent.mouseLocation,
             initialFrame: startFrame,
-            visibleFrame: activeScreen?.visibleFrame,
+            displayBounds: bounds,
             didResize: false
         )
         isDragging = true
@@ -581,37 +589,18 @@ private final class CardResizeHandleView: NSView {
         let rawWidth = session.initialFrame.width + deltaX
         let rawHeight = session.initialFrame.height + deltaYDown
 
-        var clampedSize = CardSize(width: Double(rawWidth), height: Double(rawHeight)).clamped()
-        let anchorMinX = session.initialFrame.minX
-        let anchorTopY = session.initialFrame.maxY
-
-        var originX = anchorMinX
-        var originY = anchorTopY - CGFloat(clampedSize.height)
-
-        if let visible = session.visibleFrame {
-            let maxWidthInVisible = max(CardSize.minimum.width, Double(visible.maxX - anchorMinX))
-            let maxHeightInVisible = max(CardSize.minimum.height, Double(anchorTopY - visible.minY))
-
-            let fittedWidth = min(clampedSize.width, floor(maxWidthInVisible))
-            let fittedHeight = min(clampedSize.height, floor(maxHeightInVisible))
-            clampedSize = CardSize(width: fittedWidth, height: fittedHeight).clamped()
-
-            let widthCG = CGFloat(clampedSize.width)
-            let heightCG = CGFloat(clampedSize.height)
-
-            // Keep top-left corner fixed whenever it fits inside visibleFrame; otherwise clamp safely inside bounds.
-            originX = min(anchorMinX, visible.maxX - widthCG)
-            originX = max(visible.minX, originX)
-
-            originY = anchorTopY - heightCG
-            originY = max(visible.minY, min(originY, visible.maxY - heightCG))
-        }
-
+        let resized = ScreenCoordinateConverter.resizedAppKitRect(
+            anchorMinX: Double(session.initialFrame.minX),
+            anchorTopY: Double(session.initialFrame.maxY),
+            requestedWidth: Double(rawWidth),
+            requestedHeight: Double(rawHeight),
+            in: session.displayBounds
+        )
         let targetFrame = NSRect(
-            x: originX.rounded(),
-            y: originY.rounded(),
-            width: CGFloat(clampedSize.width),
-            height: CGFloat(clampedSize.height)
+            x: resized.originX,
+            y: resized.originY,
+            width: resized.width,
+            height: resized.height
         )
 
         if panel.applyInteractiveResizeFrame(targetFrame) {

@@ -19,15 +19,6 @@ struct SparklineView: View {
         self.capacity = max(capacity, 2)
     }
 
-    init(
-        values: [Double],
-        metric _: MetricKind,
-        palette: CardPalette = .monochrome,
-        capacity: Int = 60
-    ) {
-        self.init(values: values, palette: palette, capacity: capacity)
-    }
-
     private var sanitizedValues: [Double] {
         values.map { raw in
             guard raw.isFinite else { return 0.0 }

@@ -3,6 +3,8 @@ import os
 import Testing
 @testable import GlassPulseCore
 
+private struct FakeCommandRunnerError: Error, Equatable {}
+
 private final class FakeSupervisorCommandRunner: SupervisorCommandRunner, Sendable {
     struct Invocation: Equatable, Sendable {
         let executable: String
@@ -12,12 +14,24 @@ private final class FakeSupervisorCommandRunner: SupervisorCommandRunner, Sendab
     private struct State {
         var invocations: [Invocation] = []
         var exitCodeForSubcommand: [String: Int32] = [:]
+        var throwingSubcommands: Set<String> = []
+        var onRun: (@Sendable (String, [String]) -> Void)?
     }
 
     private let state: OSAllocatedUnfairLock<State>
 
-    init(exitCodes: [String: Int32] = [:]) {
-        self.state = OSAllocatedUnfairLock(initialState: State(exitCodeForSubcommand: exitCodes))
+    init(
+        exitCodes: [String: Int32] = [:],
+        throwingSubcommands: Set<String> = [],
+        onRun: (@Sendable (String, [String]) -> Void)? = nil
+    ) {
+        self.state = OSAllocatedUnfairLock(
+            initialState: State(
+                exitCodeForSubcommand: exitCodes,
+                throwingSubcommands: throwingSubcommands,
+                onRun: onRun
+            )
+        )
     }
 
     var invocations: [Invocation] {
@@ -25,11 +39,21 @@ private final class FakeSupervisorCommandRunner: SupervisorCommandRunner, Sendab
     }
 
     func run(executable: String, arguments: [String]) throws -> Int32 {
-        state.withLock { state in
-            state.invocations.append(Invocation(executable: executable, arguments: arguments))
-            let subcommand = arguments.first ?? ""
-            return state.exitCodeForSubcommand[subcommand] ?? 0
+        let (callback, exitCode, shouldThrow): ((@Sendable (String, [String]) -> Void)?, Int32, Bool) =
+            state.withLock { state in
+                state.invocations.append(Invocation(executable: executable, arguments: arguments))
+                let subcommand = arguments.first ?? ""
+                return (
+                    state.onRun,
+                    state.exitCodeForSubcommand[subcommand] ?? 0,
+                    state.throwingSubcommands.contains(subcommand)
+                )
+            }
+        callback?(executable, arguments)
+        if shouldThrow {
+            throw FakeCommandRunnerError()
         }
+        return exitCode
     }
 }
 
@@ -133,7 +157,42 @@ struct SupervisorManagerTests {
         #expect(manager.status() == .disabled)
     }
 
-    @Test("SupervisorManager surfaces launchctl bootstrap failures and treats corrupt plists as disabled")
+    @Test("SupervisorManager deletes plist before calling launchctl bootout on disable")
+    func disableDeletesPlistBeforeBootout() throws {
+        let (root, agentsDir, logsDir) = Self.makeTempDirectories()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let expectedPlistURL = agentsDir.appendingPathComponent("com.glasspulse.app.plist")
+        let plistExistedAtBootout = OSAllocatedUnfairLock(initialState: [Bool]())
+
+        let runner = FakeSupervisorCommandRunner(
+            exitCodes: ["bootout": 0, "bootstrap": 0]
+        ) { _, arguments in
+            if arguments.first == "bootout" {
+                let exists = FileManager.default.fileExists(atPath: expectedPlistURL.path)
+                plistExistedAtBootout.withLock { $0.append(exists) }
+            }
+        }
+        let manager = SupervisorManager(
+            launchAgentsDirectory: agentsDir,
+            logsDirectory: logsDir,
+            userID: 501,
+            commandRunner: runner
+        )
+
+        try manager.enable(executablePath: "/Applications/GlassPulse.app/Contents/MacOS/GlassPulse")
+        #expect(FileManager.default.fileExists(atPath: manager.plistURL.path))
+
+        try manager.disable()
+
+        // First bootout occurred during enable (when plist existed); second occurred during disable AFTER deletion.
+        let observations = plistExistedAtBootout.withLock { $0 }
+        #expect(observations == [true, false])
+        #expect(!FileManager.default.fileExists(atPath: manager.plistURL.path))
+        #expect(manager.status() == .disabled)
+    }
+
+    @Test("SupervisorManager rolls back plist on launchctl bootstrap failure or throw and treats corrupt plists as disabled")
     func bootstrapFailureAndCorruptPlist() throws {
         let (root, agentsDir, logsDir) = Self.makeTempDirectories()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -155,6 +214,28 @@ struct SupervisorManagerTests {
         ) {
             try manager.enable(executablePath: "/usr/local/bin/GlassPulse")
         }
+
+        // Failed bootstrap must roll back the plist so status() accurately reports .disabled
+        #expect(!FileManager.default.fileExists(atPath: manager.plistURL.path))
+        #expect(manager.status() == .disabled)
+
+        // Thrown error during bootstrap also rolls back the plist cleanly
+        let throwingRunner = FakeSupervisorCommandRunner(
+            exitCodes: ["bootout": 3],
+            throwingSubcommands: ["bootstrap"]
+        )
+        let throwingManager = SupervisorManager(
+            launchAgentsDirectory: agentsDir,
+            logsDirectory: logsDir,
+            userID: 502,
+            commandRunner: throwingRunner
+        )
+
+        #expect(throws: FakeCommandRunnerError.self) {
+            try throwingManager.enable(executablePath: "/usr/local/bin/GlassPulse")
+        }
+        #expect(!FileManager.default.fileExists(atPath: throwingManager.plistURL.path))
+        #expect(throwingManager.status() == .disabled)
 
         // Corrupt plist file on disk reports .disabled safely
         try Data("not a valid plist".utf8).write(to: manager.plistURL)

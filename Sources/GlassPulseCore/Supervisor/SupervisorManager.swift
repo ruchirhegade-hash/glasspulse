@@ -180,6 +180,7 @@ public final class SupervisorManager: Sendable {
     }
 
     /// Installs the LaunchAgent plist atomically and loads it via `launchctl bootstrap`.
+    /// Rolls back by deleting the written plist if `launchctl bootstrap` returns non-zero or throws.
     public func enable(executablePath: String) throws {
         let plistData = try LaunchAgentPlistBuilder.buildPlistData(
             executablePath: executablePath,
@@ -204,28 +205,36 @@ public final class SupervisorManager: Sendable {
         )
 
         let bootstrapArgs = ["bootstrap", domainTarget, plistURL.path]
-        let exitCode = try commandRunner.run(
-            executable: Self.launchctlPath,
-            arguments: bootstrapArgs
-        )
-        guard exitCode == 0 else {
-            throw SupervisorError.commandFailed(
+        do {
+            let exitCode = try commandRunner.run(
                 executable: Self.launchctlPath,
-                arguments: bootstrapArgs,
-                exitCode: exitCode
+                arguments: bootstrapArgs
             )
+            guard exitCode == 0 else {
+                try? FileManager.default.removeItem(at: plistURL)
+                throw SupervisorError.commandFailed(
+                    executable: Self.launchctlPath,
+                    arguments: bootstrapArgs,
+                    exitCode: exitCode
+                )
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: plistURL)
+            throw error
         }
     }
 
-    /// Unloads the LaunchAgent via `launchctl bootout` (ignoring not-loaded errors) and removes the plist file.
+    /// Removes the LaunchAgent plist first, then unloads the service via `launchctl bootout`
+    /// (ignoring not-loaded errors). Deleting the plist before `bootout` ensures that if
+    /// `launchd` terminates this running process during `bootout`, GlassPulse will not relaunch.
     public func disable() throws {
+        if FileManager.default.fileExists(atPath: plistURL.path) {
+            try FileManager.default.removeItem(at: plistURL)
+        }
+
         _ = try? commandRunner.run(
             executable: Self.launchctlPath,
             arguments: ["bootout", serviceTarget]
         )
-
-        if FileManager.default.fileExists(atPath: plistURL.path) {
-            try FileManager.default.removeItem(at: plistURL)
-        }
     }
 }
