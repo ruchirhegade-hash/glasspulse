@@ -287,4 +287,205 @@ struct DeckStoreTests {
         #expect(reloadedAfterReset.deck.cards == Deck.defaultDeck(displayID: "main").cards)
         #expect(reloadedAfterReset.deck.spots == [savedSpot])
     }
+
+    @Test("Persists Appearance updates (Color Theme, Show Graphs, Show Secondary Stats) and normalizes custom hex")
+    func appearanceMutationsAndPersistence() {
+        let (dir, fileURL) = Self.makeTempStorageURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = DeckStore(storageURL: fileURL)
+        #expect(store.deck.appearance == .default)
+        #expect(store.deck.appearance.colorTheme == .monochrome)
+
+        store.setColorTheme(.custom(hex: "3b82f6"))
+        store.setShowGraphs(false)
+        store.setShowSecondaryStats(false)
+
+        #expect(store.deck.appearance.colorTheme == .custom(hex: "#3B82F6"))
+        #expect(store.deck.appearance.showGraphs == false)
+        #expect(store.deck.appearance.showSecondaryStats == false)
+
+        let reloaded = DeckStore(storageURL: fileURL)
+        #expect(reloaded.deck.appearance == store.deck.appearance)
+
+        // Invalid custom hex normalizes safely back to .monochrome
+        store.setColorTheme(.custom(hex: "invalid"))
+        #expect(store.deck.appearance.colorTheme == .monochrome)
+
+        // Full Appearance replacement persists cleanly
+        let customAppearance = AppearanceSettings(
+            colorTheme: .cobalt,
+            showGraphs: true,
+            showSecondaryStats: false
+        )
+        store.setAppearance(customAppearance)
+        #expect(DeckStore(storageURL: fileURL).deck.appearance == customAppearance)
+    }
+
+    @Test("Resizing a Card clamps dimensions and keeps ScreenPoint inside DisplayBounds")
+    func resizeCardClampsSizeAndPosition() {
+        let (dir, fileURL) = Self.makeTempStorageURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = DeckStore(storageURL: fileURL)
+        let bounds = DisplayBounds(
+            displayID: "main",
+            visibleMinX: 0,
+            visibleMinY: 70,
+            visibleWidth: 1440,
+            visibleHeight: 805
+        )
+
+        // Place CPU card at bottom-right edge for standard size (1192, 657)
+        store.moveCard(.cpu, to: ScreenPoint(x: 1192, y: 657, displayID: "main"), bounds: bounds)
+        #expect(store.deck.cards[.cpu]?.point == ScreenPoint(x: 1192, y: 657, displayID: "main"))
+
+        // Enlarge beyond maximum -> clamps to 420x280 AND pulls point inward to (1020, 525)
+        store.resizeCard(.cpu, to: CardSize(width: 600, height: 400), bounds: bounds)
+        #expect(store.deck.cards[.cpu]?.size == .maximum)
+        #expect(store.deck.cards[.cpu]?.point == ScreenPoint(x: 1020, y: 525, displayID: "main"))
+
+        // Shrink below minimum -> clamps to 156x84
+        store.resizeCard(.memory, to: CardSize(width: 50, height: 20))
+        #expect(store.deck.cards[.memory]?.size == .minimum)
+
+        let reloaded = DeckStore(storageURL: fileURL)
+        #expect(reloaded.deck.cards[.cpu]?.size == .maximum)
+        #expect(reloaded.deck.cards[.cpu]?.point == ScreenPoint(x: 1020, y: 525, displayID: "main"))
+        #expect(reloaded.deck.cards[.memory]?.size == .minimum)
+    }
+
+    @Test("Resizing all Cards updates all four Cards, clamps per display, and resetLayout restores standard sizes while preserving Appearance and Spots")
+    func resizeAllCardsAndResetLayout() {
+        let (dir, fileURL) = Self.makeTempStorageURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = DeckStore(storageURL: fileURL)
+        let mainBounds = DisplayBounds(
+            displayID: "main",
+            visibleMinX: 0,
+            visibleMinY: 70,
+            visibleWidth: 1440,
+            visibleHeight: 805
+        )
+        let secondaryBounds = DisplayBounds(
+            displayID: "display-2",
+            visibleMinX: -1280,
+            visibleMinY: 0,
+            visibleWidth: 1280,
+            visibleHeight: 720
+        )
+
+        store.moveCard(.cpu, to: ScreenPoint(x: 1192, y: 657, displayID: "main"), bounds: mainBounds)
+        store.moveCard(.gpu, to: ScreenPoint(x: 1032, y: 572, displayID: "display-2"), bounds: secondaryBounds)
+
+        let appearance = AppearanceSettings(colorTheme: .frost, showGraphs: false, showSecondaryStats: true)
+        store.setAppearance(appearance)
+        let spot = store.saveSpot(name: "Corner", at: ScreenPoint(x: 1000, y: 40, displayID: "main"))
+
+        store.resizeAllCards(to: .large) { displayID in
+            switch displayID {
+            case "main":
+                return mainBounds
+            case "display-2":
+                return secondaryBounds
+            default:
+                return nil
+            }
+        }
+
+        for metric in MetricKind.allCases {
+            #expect(store.deck.cards[metric]?.size == .large)
+        }
+        // Main display: 1440 - 320 = 1120, 805 - 192 = 613
+        #expect(store.deck.cards[.cpu]?.point == ScreenPoint(x: 1120, y: 613, displayID: "main"))
+        // Secondary display: 1280 - 320 = 960, 720 - 192 = 528
+        #expect(store.deck.cards[.gpu]?.point == ScreenPoint(x: 960, y: 528, displayID: "display-2"))
+
+        // Reload confirms atomic persistence
+        #expect(DeckStore(storageURL: fileURL).deck == store.deck)
+
+        // Resetting layout resets Card sizes back to .standard while preserving Spots and Appearance
+        store.resetLayout(displayID: "main")
+        for metric in MetricKind.allCases {
+            #expect(store.deck.cards[metric]?.size == .standard)
+        }
+        #expect(store.deck.spots == [spot])
+        #expect(store.deck.appearance == appearance)
+    }
+
+    @Test("Snapping Cards with custom sizes clamps with Card size and preserves individual sizes on swap")
+    func snapCardPreservesCustomSizes() {
+        let (dir, fileURL) = Self.makeTempStorageURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = DeckStore(storageURL: fileURL)
+        let bounds = DisplayBounds(
+            displayID: "main",
+            visibleMinX: 0,
+            visibleMinY: 70,
+            visibleWidth: 1440,
+            visibleHeight: 805
+        )
+
+        store.resizeCard(.cpu, to: .large)
+        store.resizeCard(.memory, to: .compact)
+
+        let cpuOrigin = ScreenPoint(x: 24, y: 24, displayID: "main")
+        let spotPoint = ScreenPoint(x: 1120, y: 613, displayID: "main")
+        store.moveCard(.cpu, to: cpuOrigin, bounds: bounds)
+        store.moveCard(.memory, to: spotPoint, bounds: bounds)
+
+        // Spot saved slightly past large-Card right edge clamps cleanly using CPU's .large size (1440 - 320 = 1120)
+        let spot = store.saveSpot(name: "Edge", at: ScreenPoint(x: 1300, y: 700, displayID: "main"))
+        let displaced = store.snapCard(.cpu, toSpotID: spot.id, targetBounds: bounds)
+
+        #expect(displaced == .memory)
+        #expect(store.deck.cards[.cpu]?.point == spotPoint)
+        #expect(store.deck.cards[.cpu]?.size == .large)
+        #expect(store.deck.cards[.memory]?.point == cpuOrigin)
+        #expect(store.deck.cards[.memory]?.size == .compact)
+    }
+
+    @Test("DeckStore migrates an existing v1 deck.json file on disk without losing Spots or positions")
+    func loadsLegacyV1DeckFileFromDisk() throws {
+        let (dir, fileURL) = Self.makeTempStorageURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let spotID = UUID()
+        let v1JSON = """
+        {
+          "cards" : [
+            "cpu",
+            {
+              "isVisible" : true,
+              "metric" : "cpu",
+              "point" : { "displayID" : "main", "x" : 120, "y" : 80 }
+            }
+          ],
+          "floatOnTop" : true,
+          "spots" : [
+            {
+              "id" : "\(spotID.uuidString)",
+              "name" : "Desk",
+              "point" : { "displayID" : "main", "x" : 500, "y" : 40 }
+            }
+          ]
+        }
+        """
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(v1JSON.utf8).write(to: fileURL)
+
+        let store = DeckStore(storageURL: fileURL)
+        #expect(store.deck.floatOnTop == true)
+        #expect(store.deck.appearance == .default)
+        #expect(store.deck.spots.map(\.id) == [spotID])
+        #expect(store.deck.cards[.cpu]?.point == ScreenPoint(x: 120, y: 80, displayID: "main"))
+        #expect(store.deck.cards[.cpu]?.size == .standard)
+        // Missing metrics in partial v1 file are backfilled with standard-sized defaults
+        #expect(store.deck.cards.count == MetricKind.allCases.count)
+        for metric in MetricKind.allCases {
+            #expect(store.deck.cards[metric]?.size == .standard)
+        }
+    }
 }

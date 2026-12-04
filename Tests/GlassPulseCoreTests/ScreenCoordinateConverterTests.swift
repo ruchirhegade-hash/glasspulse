@@ -171,4 +171,29 @@ struct ScreenCoordinateConverterTests {
             ) == "(0, 0)"
         )
     }
+
+    @Test("CardSize defines presets, clamps within minimum...maximum with non-finite fallback, and formats dimensions")
+    func cardSizePresetsClampingAndFormatting() {
+        #expect(CardSize.minimum == CardSize(width: 156, height: 84))
+        #expect(CardSize.compact == CardSize(width: 184, height: 104))
+        #expect(CardSize.standard == CardSize(width: 248, height: 148))
+        #expect(CardSize.large == CardSize(width: 320, height: 192))
+        #expect(CardSize.maximum == CardSize(width: 420, height: 280))
+
+        // Below minimum and above maximum clamp cleanly
+        #expect(CardSize(width: 40, height: 10).clamped() == .minimum)
+        #expect(CardSize(width: 900, height: 500).clamped() == .maximum)
+
+        // Fractional values inside range round to whole points
+        #expect(CardSize(width: 247.6, height: 148.4).clamped() == CardSize(width: 248, height: 148))
+
+        // Non-finite values fall back to .standard per axis
+        #expect(CardSize(width: .nan, height: .infinity).clamped() == .standard)
+        #expect(CardSize(width: -.infinity, height: 200).clamped() == CardSize(width: 248, height: 200))
+
+        // Formatted dimensions
+        #expect(CardSize.standard.formattedDimensions == "248×148")
+        #expect(CardSize(width: 184.4, height: 103.6).formattedDimensions == "184×104")
+        #expect(CardSize(width: .nan, height: .infinity).formattedDimensions == "248×148")
+    }
 }
