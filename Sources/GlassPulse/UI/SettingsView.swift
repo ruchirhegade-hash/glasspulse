@@ -36,6 +36,10 @@ struct SettingsActions: Sendable {
     var onSetFloatOnTop: @MainActor @Sendable (Bool) -> Void
     var onSetCardVisible: @MainActor @Sendable (MetricKind, Bool) -> Void
     var onSetColorTheme: @MainActor @Sendable (CardColorTheme) -> Void
+    var onSetGaugeStyle: @MainActor @Sendable (GlassPulseCore.GaugeStyle) -> Void
+    var onSetBackgroundOpacity: @MainActor @Sendable (Double) -> Void
+    var onSetNumberScale: @MainActor @Sendable (Double) -> Void
+    var onSetGaugeScale: @MainActor @Sendable (Double) -> Void
     var onSetShowGraphs: @MainActor @Sendable (Bool) -> Void
     var onSetShowSecondaryStats: @MainActor @Sendable (Bool) -> Void
     var onResizeAllCards: @MainActor @Sendable (CardSize) -> Void
@@ -51,6 +55,10 @@ struct SettingsActions: Sendable {
         onSetFloatOnTop: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         onSetCardVisible: @escaping @MainActor @Sendable (MetricKind, Bool) -> Void = { _, _ in },
         onSetColorTheme: @escaping @MainActor @Sendable (CardColorTheme) -> Void = { _ in },
+        onSetGaugeStyle: @escaping @MainActor @Sendable (GlassPulseCore.GaugeStyle) -> Void = { _ in },
+        onSetBackgroundOpacity: @escaping @MainActor @Sendable (Double) -> Void = { _ in },
+        onSetNumberScale: @escaping @MainActor @Sendable (Double) -> Void = { _ in },
+        onSetGaugeScale: @escaping @MainActor @Sendable (Double) -> Void = { _ in },
         onSetShowGraphs: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         onSetShowSecondaryStats: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         onResizeAllCards: @escaping @MainActor @Sendable (CardSize) -> Void = { _ in },
@@ -65,6 +73,10 @@ struct SettingsActions: Sendable {
         self.onSetFloatOnTop = onSetFloatOnTop
         self.onSetCardVisible = onSetCardVisible
         self.onSetColorTheme = onSetColorTheme
+        self.onSetGaugeStyle = onSetGaugeStyle
+        self.onSetBackgroundOpacity = onSetBackgroundOpacity
+        self.onSetNumberScale = onSetNumberScale
+        self.onSetGaugeScale = onSetGaugeScale
         self.onSetShowGraphs = onSetShowGraphs
         self.onSetShowSecondaryStats = onSetShowSecondaryStats
         self.onResizeAllCards = onResizeAllCards
@@ -120,7 +132,42 @@ struct SettingsView: View {
         static let allTargets: [SizeTarget] = [.all] + MetricKind.allCases.map { .card($0) }
     }
 
+    private enum PreviewBackdrop: String, CaseIterable, Identifiable {
+        case dark
+        case light
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .dark:
+                return "Dark"
+            case .light:
+                return "Light"
+            }
+        }
+
+        var symbolName: String {
+            switch self {
+            case .dark:
+                return "moon.fill"
+            case .light:
+                return "sun.max.fill"
+            }
+        }
+    }
+
     @Bindable var viewModel: SettingsViewModel
+
+    @State private var previewMetric: MetricKind = .cpu
+    @State private var previewBackdrop: PreviewBackdrop = .dark
+
+    @State private var isDraggingBackgroundOpacity = false
+    @State private var isDraggingNumberScale = false
+    @State private var isDraggingGaugeScale = false
+    @State private var draftBackgroundOpacity: Double = AppearanceSettings.default.backgroundOpacity
+    @State private var draftNumberScale: Double = AppearanceSettings.default.numberScale
+    @State private var draftGaugeScale: Double = AppearanceSettings.default.gaugeScale
 
     @State private var selectedSizeTarget: SizeTarget = .all
     @State private var isDraggingWidth = false
@@ -133,6 +180,12 @@ struct SettingsView: View {
     private var actions: SettingsActions { viewModel.actions }
     private var deck: Deck { snapshot.deck }
     private var appearance: AppearanceSettings { deck.appearance }
+
+    private static let opacityPresets: [(title: String, value: Double)] = [
+        ("0%", 0.0),
+        ("50%", 0.5),
+        ("100%", 1.0),
+    ]
 
     private static let sizePresets: [(title: String, size: CardSize)] = [
         ("Compact", .compact),
@@ -163,7 +216,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 22)
                 .padding(.vertical, 12)
         }
-        .frame(minWidth: 500, idealWidth: 580, maxWidth: .infinity, minHeight: 520, idealHeight: 660, maxHeight: .infinity)
+        .frame(minWidth: 500, idealWidth: 580, maxWidth: .infinity, minHeight: 520, idealHeight: 720, maxHeight: .infinity)
         .onAppear {
             syncLocalControlsFromSnapshot()
         }
@@ -179,6 +232,21 @@ struct SettingsView: View {
             }
             if !isDraggingHeight {
                 draftHeight = newSize.height
+            }
+        }
+        .onChange(of: appearance.backgroundOpacity) { _, newValue in
+            if !isDraggingBackgroundOpacity {
+                draftBackgroundOpacity = newValue
+            }
+        }
+        .onChange(of: appearance.numberScale) { _, newValue in
+            if !isDraggingNumberScale {
+                draftNumberScale = newValue
+            }
+        }
+        .onChange(of: appearance.gaugeScale) { _, newValue in
+            if !isDraggingGaugeScale {
+                draftGaugeScale = newValue
             }
         }
         .onChange(of: appearance.colorTheme) { _, newTheme in
@@ -496,10 +564,30 @@ struct SettingsView: View {
 
     private var appearanceSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionHeader(title: "Appearance", detail: activeColorThemeLabel)
+            sectionHeader(title: "Appearance", detail: appearanceHeaderDetail)
 
             sectionContainer {
                 VStack(alignment: .leading, spacing: 0) {
+                    livePreviewBlock
+                        .padding(12)
+
+                    rowDivider
+
+                    gaugeStyleBlock
+                        .padding(12)
+
+                    rowDivider
+
+                    backgroundOpacityBlock
+                        .padding(12)
+
+                    rowDivider
+
+                    scalesBlock
+                        .padding(12)
+
+                    rowDivider
+
                     VStack(alignment: .leading, spacing: 10) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Color Theme")
@@ -601,6 +689,447 @@ struct SettingsView: View {
                             set: { actions.onSetShowSecondaryStats($0) }
                         )
                     )
+                }
+            }
+        }
+    }
+
+    private var livePreviewBlock: some View {
+        let previewSize = livePreviewCardSize
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(MetricKind.allCases) { metric in
+                        let isSelected = previewMetric == metric
+                        Button {
+                            previewMetric = metric
+                        } label: {
+                            Text(metric.shortTitle.uppercased())
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundStyle(
+                                    isSelected
+                                        ? Color(nsColor: .windowBackgroundColor)
+                                        : .secondary
+                                )
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(isSelected ? Color.primary : Color.primary.opacity(0.06))
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Preview the \(metric.title) Card")
+                    }
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 2) {
+                    ForEach(PreviewBackdrop.allCases) { backdrop in
+                        let isSelected = previewBackdrop == backdrop
+                        Button {
+                            previewBackdrop = backdrop
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: backdrop.symbolName)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(backdrop.title)
+                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            }
+                            .foregroundStyle(
+                                isSelected
+                                    ? Color(nsColor: .windowBackgroundColor)
+                                    : .secondary
+                            )
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(isSelected ? Color.primary : Color.clear)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .help("Preview over a \(backdrop.title.lowercased()) neutral wallpaper")
+                    }
+                }
+                .padding(2)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+                )
+            }
+
+            GeometryReader { proxy in
+                let maxCardWidth = max(1, proxy.size.width - 28)
+                let maxCardHeight = max(1, proxy.size.height - 24)
+                let cardWidth = CGFloat(previewSize.width)
+                let cardHeight = CGFloat(previewSize.height)
+                let fitScale = min(1.0, min(maxCardWidth / cardWidth, maxCardHeight / cardHeight))
+
+                ZStack {
+                    previewWallpaperBackdrop(for: previewBackdrop)
+
+                    GlassCardView(
+                        metric: previewMetric,
+                        sample: snapshot.sample,
+                        history: previewHistory(for: previewMetric),
+                        screenPoint: cardLayout(for: previewMetric).point,
+                        isArrangeMode: false,
+                        spots: deck.spots,
+                        appearance: livePreviewAppearance,
+                        cardSize: previewSize,
+                        usesSystemVibrancy: false
+                    )
+                    .frame(width: cardWidth, height: cardHeight)
+                    .scaleEffect(fitScale)
+                    .allowsHitTesting(false)
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6)
+                )
+            }
+            .frame(height: 186)
+        }
+    }
+
+    private func previewWallpaperBackdrop(for backdrop: PreviewBackdrop) -> some View {
+        let isDark = backdrop == .dark
+        let gradientColors: [Color] = isDark
+            ? [
+                Color(white: 0.10),
+                Color(white: 0.17),
+                Color(white: 0.12),
+            ]
+            : [
+                Color(white: 0.58),
+                Color(white: 0.70),
+                Color(white: 0.56),
+            ]
+
+        return ZStack {
+            LinearGradient(
+                colors: gradientColors,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Canvas { context, size in
+                let w = size.width
+                let h = size.height
+
+                // Diagonal tonal plane for neutral wallpaper depth behind transparent Cards
+                var band = Path()
+                band.move(to: CGPoint(x: w * 0.14, y: 0))
+                band.addLine(to: CGPoint(x: w * 0.68, y: 0))
+                band.addLine(to: CGPoint(x: w * 0.44, y: h))
+                band.addLine(to: CGPoint(x: w * -0.06, y: h))
+                band.closeSubpath()
+                context.fill(
+                    band,
+                    with: .color(isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.06))
+                )
+
+                // Subtle architectural curves so Background Opacity transitions remain clearly legible
+                let leftCircle = Path(
+                    ellipseIn: CGRect(x: w * 0.04, y: h * 0.16, width: h * 0.92, height: h * 0.92)
+                )
+                context.fill(
+                    leftCircle,
+                    with: .color(isDark ? Color.white.opacity(0.04) : Color.white.opacity(0.10))
+                )
+                context.stroke(
+                    leftCircle,
+                    with: .color(isDark ? Color.white.opacity(0.09) : Color.white.opacity(0.22)),
+                    lineWidth: 0.75
+                )
+
+                let rightCircle = Path(
+                    ellipseIn: CGRect(x: w * 0.56, y: -h * 0.22, width: h * 1.05, height: h * 1.05)
+                )
+                context.fill(
+                    rightCircle,
+                    with: .color(isDark ? Color.black.opacity(0.18) : Color.black.opacity(0.08))
+                )
+                context.stroke(
+                    rightCircle,
+                    with: .color(isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.16)),
+                    lineWidth: 0.75
+                )
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    private var gaugeStyleBlock: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Gauge Style")
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.primary)
+
+                Text("Choose how each Card renders its primary Gauge readout.")
+                    .font(.system(size: 11, weight: .regular, design: .rounded))
+                    .foregroundStyle(.secondary)
+            }
+
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 5),
+                spacing: 7
+            ) {
+                ForEach(GlassPulseCore.GaugeStyle.allCases) { style in
+                    gaugeStyleButton(style)
+                }
+            }
+        }
+    }
+
+    private func gaugeStyleButton(_ style: GlassPulseCore.GaugeStyle) -> some View {
+        let isSelected = appearance.gaugeStyle == style
+        let foreground: Color = isSelected ? Color(nsColor: .windowBackgroundColor) : .primary
+        let mutedForeground: Color = isSelected
+            ? Color(nsColor: .windowBackgroundColor).opacity(0.35)
+            : Color.primary.opacity(0.22)
+
+        return Button {
+            actions.onSetGaugeStyle(style)
+        } label: {
+            VStack(spacing: 6) {
+                gaugeStyleGlyph(style, activeColor: foreground, trackColor: mutedForeground)
+                    .frame(width: 26, height: 18)
+
+                Text(style.displayName)
+                    .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium, design: .rounded))
+                    .foregroundStyle(isSelected ? Color(nsColor: .windowBackgroundColor) : .secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .padding(.horizontal, 4)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? Color.primary : Color.primary.opacity(0.045))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        Color.primary.opacity(isSelected ? 0.90 : 0.10),
+                        lineWidth: isSelected ? 0.8 : 0.5
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .help("Use \(style.displayName) Gauge Style")
+    }
+
+    @ViewBuilder
+    private func gaugeStyleGlyph(_ style: GlassPulseCore.GaugeStyle, activeColor: Color, trackColor: Color) -> some View {
+        switch style {
+        case .ring:
+            ZStack {
+                Circle()
+                    .stroke(trackColor, lineWidth: 2.2)
+                Circle()
+                    .trim(from: 0, to: 0.72)
+                    .stroke(activeColor, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 15, height: 15)
+
+        case .bar:
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(trackColor)
+                    .frame(width: 22, height: 5)
+                Capsule(style: .continuous)
+                    .fill(activeColor)
+                    .frame(width: 15, height: 5)
+            }
+
+        case .arc:
+            ZStack {
+                Circle()
+                    .trim(from: 0, to: 240.0 / 360.0)
+                    .stroke(trackColor, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                    .rotationEffect(.degrees(150))
+                Circle()
+                    .trim(from: 0, to: (240.0 / 360.0) * 0.72)
+                    .stroke(activeColor, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                    .rotationEffect(.degrees(150))
+            }
+            .frame(width: 16, height: 16)
+
+        case .segmented:
+            HStack(spacing: 2) {
+                ForEach(0..<5, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 1, style: .continuous)
+                        .fill(index < 3 ? activeColor : trackColor)
+                        .frame(width: 2.6, height: 11)
+                }
+            }
+
+        case .numberOnly:
+            Text("72%")
+                .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(activeColor)
+        }
+    }
+
+    private var backgroundOpacityBlock: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            sliderRow(
+                title: "Background Opacity",
+                valueText: Self.formatPercent(activeBackgroundOpacity),
+                value: quantizedSliderBinding(
+                    activeValue: activeBackgroundOpacity,
+                    draft: $draftBackgroundOpacity,
+                    isDragging: $isDraggingBackgroundOpacity,
+                    clamp: AppearanceSettings.clampOpacity,
+                    commit: actions.onSetBackgroundOpacity
+                ),
+                range: AppearanceSettings.backgroundOpacityRange,
+                step: 0.01,
+                onEditingChanged: sliderEditingHandler(
+                    isDragging: $isDraggingBackgroundOpacity,
+                    draft: $draftBackgroundOpacity,
+                    persistedValue: appearance.backgroundOpacity,
+                    clamp: AppearanceSettings.clampOpacity,
+                    commit: actions.onSetBackgroundOpacity
+                )
+            )
+
+            HStack(spacing: 6) {
+                ForEach(Self.opacityPresets, id: \.title) { preset in
+                    let isSelected = abs(activeBackgroundOpacity - preset.value) < 0.005
+                    Button {
+                        isDraggingBackgroundOpacity = false
+                        draftBackgroundOpacity = preset.value
+                        actions.onSetBackgroundOpacity(preset.value)
+                    } label: {
+                        Text(preset.title)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                isSelected
+                                    ? Color(nsColor: .windowBackgroundColor)
+                                    : .secondary
+                            )
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(isSelected ? Color.primary : Color.primary.opacity(0.06))
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(
+                                        Color.primary.opacity(isSelected ? 0.90 : 0.10),
+                                        lineWidth: 0.5
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer(minLength: 8)
+            }
+
+            Text("0% hides the background box and shadow while keeping text crisp.")
+                .font(.system(size: 11, weight: .regular, design: .rounded))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var scalesBlock: some View {
+        let isGaugeScaleInactive = appearance.gaugeStyle == .numberOnly
+
+        return VStack(alignment: .leading, spacing: 12) {
+            sliderRow(
+                title: "Number Scale",
+                valueText: Self.formatPercent(activeNumberScale),
+                value: quantizedSliderBinding(
+                    activeValue: activeNumberScale,
+                    draft: $draftNumberScale,
+                    isDragging: $isDraggingNumberScale,
+                    clamp: AppearanceSettings.clampScale,
+                    commit: actions.onSetNumberScale
+                ),
+                range: AppearanceSettings.scaleRange,
+                step: 0.01,
+                onEditingChanged: sliderEditingHandler(
+                    isDragging: $isDraggingNumberScale,
+                    draft: $draftNumberScale,
+                    persistedValue: appearance.numberScale,
+                    clamp: AppearanceSettings.clampScale,
+                    commit: actions.onSetNumberScale
+                )
+            )
+
+            VStack(alignment: .leading, spacing: 4) {
+                sliderRow(
+                    title: "Gauge Scale",
+                    valueText: Self.formatPercent(activeGaugeScale),
+                    value: quantizedSliderBinding(
+                        activeValue: activeGaugeScale,
+                        draft: $draftGaugeScale,
+                        isDragging: $isDraggingGaugeScale,
+                        clamp: AppearanceSettings.clampScale,
+                        commit: actions.onSetGaugeScale
+                    ),
+                    range: AppearanceSettings.scaleRange,
+                    step: 0.01,
+                    onEditingChanged: sliderEditingHandler(
+                        isDragging: $isDraggingGaugeScale,
+                        draft: $draftGaugeScale,
+                        persistedValue: appearance.gaugeScale,
+                        clamp: AppearanceSettings.clampScale,
+                        commit: actions.onSetGaugeScale
+                    )
+                )
+                .disabled(isGaugeScaleInactive)
+                .opacity(isGaugeScaleInactive ? 0.52 : 1.0)
+
+                if isGaugeScaleInactive {
+                    Text("Gauge Scale is preserved for other Gauge Styles and disabled in Number Only.")
+                        .font(.system(size: 10.5, weight: .regular, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if hasNonDefaultScales {
+                HStack {
+                    Spacer()
+
+                    Button {
+                        resetScales()
+                    } label: {
+                        Label("Reset Scales (100%)", systemImage: "arrow.counterclockwise")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.primary.opacity(0.075))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                            )
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -824,6 +1353,7 @@ struct SettingsView: View {
         valueText: String,
         value: Binding<Double>,
         range: ClosedRange<Double>,
+        step: Double = 1,
         onEditingChanged: @escaping (Bool) -> Void
     ) -> some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -843,7 +1373,7 @@ struct SettingsView: View {
             Slider(
                 value: value,
                 in: range,
-                step: 1,
+                step: step,
                 onEditingChanged: onEditingChanged
             )
             .controlSize(.small)
@@ -1243,6 +1773,131 @@ struct SettingsView: View {
         isDraggingHeight ? draftHeight : selectedTargetCardSize.height
     }
 
+    private var activeBackgroundOpacity: Double {
+        isDraggingBackgroundOpacity ? draftBackgroundOpacity : appearance.backgroundOpacity
+    }
+
+    private var activeNumberScale: Double {
+        isDraggingNumberScale ? draftNumberScale : appearance.numberScale
+    }
+
+    private var activeGaugeScale: Double {
+        isDraggingGaugeScale ? draftGaugeScale : appearance.gaugeScale
+    }
+
+    private var hasNonDefaultScales: Bool {
+        abs(activeNumberScale - 1.0) >= 0.005 || abs(activeGaugeScale - 1.0) >= 0.005
+    }
+
+    private var livePreviewAppearance: AppearanceSettings {
+        AppearanceSettings(
+            colorTheme: appearance.colorTheme,
+            showGraphs: appearance.showGraphs,
+            showSecondaryStats: appearance.showSecondaryStats,
+            gaugeStyle: appearance.gaugeStyle,
+            backgroundOpacity: activeBackgroundOpacity,
+            numberScale: activeNumberScale,
+            gaugeScale: activeGaugeScale
+        )
+    }
+
+    private var livePreviewCardSize: CardSize {
+        let appliesActiveSizeDrag =
+            (isDraggingWidth || isDraggingHeight)
+            && (selectedSizeTarget == .all || selectedSizeTarget == .card(previewMetric))
+        if appliesActiveSizeDrag {
+            return CardSize(width: activeWidth, height: activeHeight).clamped()
+        }
+        return cardLayout(for: previewMetric).size.clamped()
+    }
+
+    private var appearanceHeaderDetail: String {
+        "\(appearance.gaugeStyle.displayName) · \(Self.formatPercent(activeBackgroundOpacity)) · \(activeColorThemeLabel)"
+    }
+
+    private func resetScales() {
+        isDraggingNumberScale = false
+        isDraggingGaugeScale = false
+        draftNumberScale = 1.0
+        draftGaugeScale = 1.0
+        actions.onSetNumberScale(1.0)
+        actions.onSetGaugeScale(1.0)
+    }
+
+    private func quantizedSliderBinding(
+        activeValue: Double,
+        draft: Binding<Double>,
+        isDragging: Binding<Bool>,
+        precision: Double = 100.0,
+        clamp: @escaping @MainActor (Double) -> Double,
+        commit: @escaping @MainActor (Double) -> Void
+    ) -> Binding<Double> {
+        Binding(
+            get: { activeValue },
+            set: { newValue in
+                let quantized = clamp((newValue * precision).rounded() / precision)
+                let previous = clamp((draft.wrappedValue * precision).rounded() / precision)
+                draft.wrappedValue = quantized
+                if quantized != previous || !isDragging.wrappedValue {
+                    commit(quantized)
+                }
+            }
+        )
+    }
+
+    private func sliderEditingHandler(
+        isDragging: Binding<Bool>,
+        draft: Binding<Double>,
+        persistedValue: Double,
+        clamp: @escaping @MainActor (Double) -> Double,
+        commit: @escaping @MainActor (Double) -> Void
+    ) -> (Bool) -> Void {
+        { editing in
+            isDragging.wrappedValue = editing
+            if !editing {
+                let finalValue = clamp(draft.wrappedValue)
+                if abs(finalValue - persistedValue) >= 0.0005 {
+                    commit(finalValue)
+                }
+            }
+        }
+    }
+
+    private func previewHistory(for metric: MetricKind) -> [Double] {
+        let current: Double
+        switch metric {
+        case .cpu:
+            current = snapshot.sample.cpu.totalUtilization
+        case .memory:
+            current = snapshot.sample.memory.utilization
+        case .gpu:
+            guard snapshot.sample.gpu.isAvailable else { return [] }
+            current = snapshot.sample.gpu.deviceUtilization
+        case .power:
+            if let battery = snapshot.sample.power.batteryPercent {
+                current = battery / 100.0
+            } else {
+                current = snapshot.sample.power.thermalLevel.normalizedLevel
+            }
+        }
+
+        let clampedCurrent = min(max(current, 0.0), 1.0)
+        let count = 28
+        return (0..<count).map { index in
+            if index == count - 1 {
+                return clampedCurrent
+            }
+            let progress = Double(index) / Double(count - 1)
+            let wave = sin(progress * .pi * 2.6 + 0.5) * 0.075 + cos(progress * .pi * 4.2) * 0.03
+            let tapered = wave * (1.0 - progress * 0.55)
+            return min(max(clampedCurrent + tapered, 0.04), 0.96)
+        }
+    }
+
+    private static func formatPercent(_ fraction: Double) -> String {
+        "\(Int((fraction * 100.0).rounded()))%"
+    }
+
     private var isCustomThemeSelected: Bool {
         if case .custom = appearance.colorTheme {
             return true
@@ -1274,6 +1929,9 @@ struct SettingsView: View {
     private func syncLocalControlsFromSnapshot() {
         draftWidth = selectedTargetCardSize.width
         draftHeight = selectedTargetCardSize.height
+        draftBackgroundOpacity = appearance.backgroundOpacity
+        draftNumberScale = appearance.numberScale
+        draftGaugeScale = appearance.gaugeScale
         syncCustomColor(from: appearance.colorTheme)
     }
 

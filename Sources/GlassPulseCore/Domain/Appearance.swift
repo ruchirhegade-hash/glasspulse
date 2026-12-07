@@ -207,36 +207,131 @@ public enum CardColorTheme: Codable, Hashable, Sendable {
     }
 }
 
-/// The Deck visual configuration controlling the Color Theme (defaulting to pure monochrome
-/// with zero glow), sparkline graph visibility, and secondary detail stat visibility.
+/// The selectable visual form of a Card's Gauge.
+public enum GaugeStyle: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
+    /// Circular Ring Gauge with centered percentage readout (default).
+    case ring
+    /// Clean horizontal bar Gauge.
+    case bar
+    /// Open 240-degree radial arc Gauge.
+    case arc
+    /// Discrete hardware-style segmented ticks.
+    case segmented
+    /// Pure typographic percentage readout with no meter shape.
+    case numberOnly
+
+    public var id: String { rawValue }
+
+    /// Human-readable label for Settings Window controls.
+    public var displayName: String {
+        switch self {
+        case .ring:
+            return "Ring"
+        case .bar:
+            return "Bar"
+        case .arc:
+            return "Arc"
+        case .segmented:
+            return "Segmented"
+        case .numberOnly:
+            return "Number Only"
+        }
+    }
+}
+
+/// The Deck visual configuration controlling Color Theme (defaulting to pure monochrome
+/// with zero glow), Gauge Style, Background Opacity, Number Scale, Gauge Scale, sparkline
+/// graph visibility, and secondary detail stat visibility.
 public struct AppearanceSettings: Codable, Hashable, Sendable {
+    public static let backgroundOpacityRange: ClosedRange<Double> = 0.0...1.0
+    public static let scaleRange: ClosedRange<Double> = 0.65...1.60
+    /// Background Opacity at or below this threshold fully hides the frosted-glass backdrop.
+    public static let backdropHideThreshold: Double = 0.02
+
     public var colorTheme: CardColorTheme
     public var showGraphs: Bool
     public var showSecondaryStats: Bool
+    public var gaugeStyle: GaugeStyle
+    public var backgroundOpacity: Double
+    public var numberScale: Double
+    public var gaugeScale: Double
 
     public static let `default` = AppearanceSettings()
+
+    /// Clamps Background Opacity to `0.0...1.0`, falling back to `1.0` for non-finite values.
+    public static func clampOpacity(_ value: Double) -> Double {
+        guard value.isFinite else { return 1.0 }
+        let clamped = min(backgroundOpacityRange.upperBound, max(backgroundOpacityRange.lowerBound, value))
+        return clamped == 0 ? 0 : clamped
+    }
+
+    /// Clamps Number Scale or Gauge Scale to `0.65...1.60`, falling back to `1.0` for non-finite values.
+    public static func clampScale(_ value: Double) -> Double {
+        guard value.isFinite else { return 1.0 }
+        return min(scaleRange.upperBound, max(scaleRange.lowerBound, value))
+    }
+
+    /// Returns a canonicalized copy with normalized Color Theme and clamped
+    /// Background Opacity, Number Scale, and Gauge Scale.
+    public func normalized() -> AppearanceSettings {
+        AppearanceSettings(
+            colorTheme: colorTheme,
+            showGraphs: showGraphs,
+            showSecondaryStats: showSecondaryStats,
+            gaugeStyle: gaugeStyle,
+            backgroundOpacity: backgroundOpacity,
+            numberScale: numberScale,
+            gaugeScale: gaugeScale
+        )
+    }
 
     public init(
         colorTheme: CardColorTheme = .monochrome,
         showGraphs: Bool = true,
-        showSecondaryStats: Bool = true
+        showSecondaryStats: Bool = true,
+        gaugeStyle: GaugeStyle = .ring,
+        backgroundOpacity: Double = 1.0,
+        numberScale: Double = 1.0,
+        gaugeScale: Double = 1.0
     ) {
         self.colorTheme = colorTheme.normalized()
         self.showGraphs = showGraphs
         self.showSecondaryStats = showSecondaryStats
+        self.gaugeStyle = gaugeStyle
+        self.backgroundOpacity = Self.clampOpacity(backgroundOpacity)
+        self.numberScale = Self.clampScale(numberScale)
+        self.gaugeScale = Self.clampScale(gaugeScale)
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decodedTheme = try container.decodeIfPresent(CardColorTheme.self, forKey: .colorTheme) ?? .monochrome
-        self.colorTheme = decodedTheme.normalized()
-        self.showGraphs = try container.decodeIfPresent(Bool.self, forKey: .showGraphs) ?? true
-        self.showSecondaryStats = try container.decodeIfPresent(Bool.self, forKey: .showSecondaryStats) ?? true
+        let showGraphs = try container.decodeIfPresent(Bool.self, forKey: .showGraphs) ?? true
+        let showSecondaryStats = try container.decodeIfPresent(Bool.self, forKey: .showSecondaryStats) ?? true
+        let rawGaugeStyle = try container.decodeIfPresent(String.self, forKey: .gaugeStyle)
+        let gaugeStyle = rawGaugeStyle.flatMap(GaugeStyle.init(rawValue:)) ?? .ring
+        let backgroundOpacity = try container.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 1.0
+        let numberScale = try container.decodeIfPresent(Double.self, forKey: .numberScale) ?? 1.0
+        let gaugeScale = try container.decodeIfPresent(Double.self, forKey: .gaugeScale) ?? 1.0
+
+        self.init(
+            colorTheme: decodedTheme,
+            showGraphs: showGraphs,
+            showSecondaryStats: showSecondaryStats,
+            gaugeStyle: gaugeStyle,
+            backgroundOpacity: backgroundOpacity,
+            numberScale: numberScale,
+            gaugeScale: gaugeScale
+        )
     }
 
     private enum CodingKeys: String, CodingKey {
         case colorTheme
         case showGraphs
         case showSecondaryStats
+        case gaugeStyle
+        case backgroundOpacity
+        case numberScale
+        case gaugeScale
     }
 }

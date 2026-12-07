@@ -559,4 +559,110 @@ struct DeckStoreTests {
             #expect(store.deck.cards[metric]?.size == .standard)
         }
     }
+
+    @Test("DeckStore sets and clamps Gauge Style, Background Opacity, Number Scale, and Gauge Scale atomically")
+    func appearanceV3SettersAndClamping() {
+        let (dir, fileURL) = Self.makeTempStorageURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = DeckStore(storageURL: fileURL)
+
+        store.setGaugeStyle(.arc)
+        store.setBackgroundOpacity(0.45)
+        store.setNumberScale(1.30)
+        store.setGaugeScale(0.85)
+
+        #expect(store.deck.appearance.gaugeStyle == .arc)
+        #expect(store.deck.appearance.backgroundOpacity == 0.45)
+        #expect(store.deck.appearance.numberScale == 1.30)
+        #expect(store.deck.appearance.gaugeScale == 0.85)
+
+        let reloaded = DeckStore(storageURL: fileURL)
+        #expect(reloaded.deck.appearance == store.deck.appearance)
+
+        // Clamping and non-finite guards through individual setters
+        store.setBackgroundOpacity(-1.0)
+        #expect(store.deck.appearance.backgroundOpacity == 0.0)
+        store.setBackgroundOpacity(2.5)
+        #expect(store.deck.appearance.backgroundOpacity == 1.0)
+        store.setBackgroundOpacity(.nan)
+        #expect(store.deck.appearance.backgroundOpacity == 1.0)
+
+        store.setNumberScale(0.2)
+        #expect(store.deck.appearance.numberScale == 0.65)
+        store.setNumberScale(3.0)
+        #expect(store.deck.appearance.numberScale == 1.60)
+        store.setNumberScale(.infinity)
+        #expect(store.deck.appearance.numberScale == 1.0)
+
+        store.setGaugeScale(0.1)
+        #expect(store.deck.appearance.gaugeScale == 0.65)
+        store.setGaugeScale(5.0)
+        #expect(store.deck.appearance.gaugeScale == 1.60)
+        store.setGaugeScale(-.infinity)
+        #expect(store.deck.appearance.gaugeScale == 1.0)
+
+        // Mutated AppearanceSettings passed to setAppearance is also normalized and clamped
+        var mutated = AppearanceSettings.default
+        mutated.colorTheme = .custom(hex: "invalid-hex")
+        mutated.gaugeStyle = .numberOnly
+        mutated.backgroundOpacity = -2.0
+        mutated.numberScale = 4.0
+        mutated.gaugeScale = 0.2
+        store.setAppearance(mutated)
+
+        let reloadedNormalized = DeckStore(storageURL: fileURL)
+        #expect(reloadedNormalized.deck.appearance.colorTheme == .monochrome)
+        #expect(reloadedNormalized.deck.appearance.gaugeStyle == .numberOnly)
+        #expect(reloadedNormalized.deck.appearance.backgroundOpacity == 0.0)
+        #expect(reloadedNormalized.deck.appearance.numberScale == 1.60)
+        #expect(reloadedNormalized.deck.appearance.gaugeScale == 0.65)
+    }
+
+    @Test("DeckStore migrates an existing v2 deck.json file seamlessly with v3 Appearance defaults")
+    func loadsLegacyV2DeckFileFromDisk() throws {
+        let (dir, fileURL) = Self.makeTempStorageURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let spotID = UUID()
+        let v2JSON = """
+        {
+          "appearance" : {
+            "colorTheme" : "sage",
+            "showGraphs" : false,
+            "showSecondaryStats" : true
+          },
+          "cards" : [
+            "cpu",
+            {
+              "isVisible" : true,
+              "metric" : "cpu",
+              "point" : { "displayID" : "main", "x" : 80, "y" : 40 },
+              "size" : { "height" : 192, "width" : 320 }
+            }
+          ],
+          "floatOnTop" : false,
+          "spots" : [
+            {
+              "id" : "\(spotID.uuidString)",
+              "name" : "Corner",
+              "point" : { "displayID" : "main", "x" : 1000, "y" : 24 }
+            }
+          ]
+        }
+        """
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(v2JSON.utf8).write(to: fileURL)
+
+        let store = DeckStore(storageURL: fileURL)
+        #expect(store.deck.appearance.colorTheme == .sage)
+        #expect(store.deck.appearance.showGraphs == false)
+        #expect(store.deck.appearance.showSecondaryStats == true)
+        #expect(store.deck.appearance.gaugeStyle == .ring)
+        #expect(store.deck.appearance.backgroundOpacity == 1.0)
+        #expect(store.deck.appearance.numberScale == 1.0)
+        #expect(store.deck.appearance.gaugeScale == 1.0)
+        #expect(store.deck.cards[.cpu]?.size == .large)
+        #expect(store.deck.spots.map(\.id) == [spotID])
+    }
 }

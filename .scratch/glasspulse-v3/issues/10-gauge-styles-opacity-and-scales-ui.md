@@ -4,10 +4,10 @@
 
 **Blocked by:** 09: Core Gauge Style, Background Opacity, Scales & Layout Geometry Solver
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `MetricGaugeView` renders all 5 **Gauge Styles** (`ring`, `bar`, `arc`, `segmented`, `numberOnly`) in pure monochrome by default or flat matte tint for opt-in themes with zero colored glow (`0` matches for `shadow(color`)
-- [ ] `numberScale` visibly scales the percentage number and `gaugeScale` visibly scales the gauge graphic independently, bounded by `CardVisualGeometry` so no text truncates or overlaps across `CardSize.minimum...maximum`
-- [ ] `VisualEffectBlurView` supports `opacity: Double` (hiding the vibrancy view cleanly when `opacity <= 0.02`), and `GlassCardView` scales background border & inner sheen with `backgroundOpacity` while keeping foreground text & gauges 100% crisp
-- [ ] `DesktopCardPanel` updates `hasShadow` cleanly based on `shouldShowWindowShadow || isArrangeMode` (calling `invalidateShadow()`) so `0%`-opacity locked Cards leave zero ghost box or drop shadow on the wallpaper
-- [ ] `swift build` and `swift test` pass cleanly with zero warnings
+- [x] `MetricGaugeView` renders all 5 **Gauge Styles** (`ring`, `bar`, `arc`, `segmented`, `numberOnly`) in pure monochrome by default or flat matte tint for opt-in themes with zero colored glow (`0` matches for `shadow(color`)
+- [x] `numberScale` visibly scales the percentage number and `gaugeScale` visibly scales the gauge graphic independently, bounded by `CardVisualGeometry` so no text truncates or overlaps across `CardSize.minimum...maximum`
+- [x] `VisualEffectBlurView` supports `opacity: Double` (hiding the vibrancy view cleanly when `opacity <= 0.02`), and `GlassCardView` scales background border & inner sheen with `backgroundOpacity` while keeping foreground text & gauges 100% crisp
+- [x] `DesktopCardPanel` updates `hasShadow` cleanly based on `shouldShowShadow || isArrangeMode` (calling `invalidateShadow()`) so `0%`-opacity locked Cards leave zero ghost box or drop shadow on the wallpaper
+- [x] `swift build` and `swift test` pass cleanly with zero warnings

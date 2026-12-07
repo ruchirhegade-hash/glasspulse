@@ -1,4 +1,5 @@
 import AppKit
+import GlassPulseCore
 import SwiftUI
 
 /// Wraps AppKit's `NSVisualEffectView` for authentic macOS frosted-glass vibrancy.
@@ -9,30 +10,37 @@ struct VisualEffectBlurView: NSViewRepresentable {
     var blendingMode: NSVisualEffectView.BlendingMode
     var state: NSVisualEffectView.State
     var isEmphasized: Bool
+    var cornerRadius: CGFloat?
+    var opacity: Double
 
     init(
         material: NSVisualEffectView.Material = .hudWindow,
         blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
         state: NSVisualEffectView.State = .active,
-        isEmphasized: Bool = false
+        isEmphasized: Bool = false,
+        cornerRadius: CGFloat? = nil,
+        opacity: Double = 1.0
     ) {
         self.material = material
         self.blendingMode = blendingMode
         self.state = state
         self.isEmphasized = isEmphasized
+        self.cornerRadius = cornerRadius
+        self.opacity = opacity
     }
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = CardVisualEffectView()
-        view.material = material
-        view.blendingMode = blendingMode
-        view.state = state
-        view.isEmphasized = isEmphasized
         view.wantsLayer = true
+        applyProperties(to: view)
         return view
     }
 
     func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        applyProperties(to: nsView)
+    }
+
+    private func applyProperties(to nsView: NSVisualEffectView) {
         if nsView.material != material {
             nsView.material = material
         }
@@ -44,6 +52,30 @@ struct VisualEffectBlurView: NSViewRepresentable {
         }
         if nsView.isEmphasized != isEmphasized {
             nsView.isEmphasized = isEmphasized
+        }
+
+        let resolvedOpacity = AppearanceSettings.clampOpacity(opacity)
+        let shouldHide = resolvedOpacity <= AppearanceSettings.backdropHideThreshold
+        let targetAlpha: CGFloat = shouldHide ? 0.0 : CGFloat(resolvedOpacity)
+        if abs(nsView.alphaValue - targetAlpha) > 0.0001 {
+            nsView.alphaValue = targetAlpha
+        }
+        if nsView.isHidden != shouldHide {
+            nsView.isHidden = shouldHide
+        }
+
+        if let cornerRadius, let layer = nsView.layer {
+            let clampedRadius = max(0, cornerRadius)
+            if abs(layer.cornerRadius - clampedRadius) > 0.01 {
+                layer.cornerRadius = clampedRadius
+            }
+            if layer.cornerCurve != .continuous {
+                layer.cornerCurve = .continuous
+            }
+            let shouldMask = clampedRadius > 0
+            if layer.masksToBounds != shouldMask {
+                layer.masksToBounds = shouldMask
+            }
         }
     }
 }

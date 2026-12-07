@@ -90,10 +90,10 @@ public final class DeckStore: Sendable {
         }
     }
 
-    /// Replaces the Deck's Appearance settings (normalizing the Color Theme) and persists.
+    /// Replaces the Deck's Appearance settings (normalizing Color Theme and clamping
+    /// Background Opacity, Number Scale, and Gauge Scale) and persists atomically.
     public func setAppearance(_ appearance: AppearanceSettings) {
-        var normalized = appearance
-        normalized.colorTheme = appearance.colorTheme.normalized()
+        let normalized = appearance.normalized()
         mutateAndPersist { deck in
             deck.appearance = normalized
         }
@@ -118,6 +118,37 @@ public final class DeckStore: Sendable {
     public func setShowSecondaryStats(_ show: Bool) {
         mutateAndPersist { deck in
             deck.appearance.showSecondaryStats = show
+        }
+    }
+
+    /// Updates the Deck's Gauge Style and persists the updated Deck.
+    public func setGaugeStyle(_ style: GaugeStyle) {
+        mutateAndPersist { deck in
+            deck.appearance.gaugeStyle = style
+        }
+    }
+
+    /// Updates the Deck's Background Opacity (clamped to `0.0...1.0`) and persists atomically.
+    public func setBackgroundOpacity(_ opacity: Double) {
+        let clamped = AppearanceSettings.clampOpacity(opacity)
+        mutateAndPersist { deck in
+            deck.appearance.backgroundOpacity = clamped
+        }
+    }
+
+    /// Updates the Deck's Number Scale (clamped to `0.65...1.60`) and persists atomically.
+    public func setNumberScale(_ scale: Double) {
+        let clamped = AppearanceSettings.clampScale(scale)
+        mutateAndPersist { deck in
+            deck.appearance.numberScale = clamped
+        }
+    }
+
+    /// Updates the Deck's Gauge Scale (clamped to `0.65...1.60`) and persists atomically.
+    public func setGaugeScale(_ scale: Double) {
+        let clamped = AppearanceSettings.clampScale(scale)
+        mutateAndPersist { deck in
+            deck.appearance.gaugeScale = clamped
         }
     }
 

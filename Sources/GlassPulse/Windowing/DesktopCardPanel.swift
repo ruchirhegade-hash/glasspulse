@@ -90,10 +90,22 @@ final class DesktopCardPanel: NSPanel {
         super.keyDown(with: event)
     }
 
-    /// Updates window level, click-through behavior, and interactive dragging for the current Deck state.
-    func applyPresentationMode(isArrangeMode: Bool, floatOnTop: Bool) {
+    /// Updates window level, click-through behavior, interactive dragging, and drop shadow
+    /// for the current Deck state. When `shouldShowShadow` is `false` and not in Arrange Mode,
+    /// clears `hasShadow` cleanly so 0%-opacity Cards leave zero ghost drop shadow on the desktop.
+    func applyPresentationMode(
+        isArrangeMode: Bool,
+        floatOnTop: Bool,
+        shouldShowShadow: Bool = true
+    ) {
         isArrangeModeActive = isArrangeMode
         alphaValue = 1.0
+
+        let resolvedHasShadow = shouldShowShadow || isArrangeMode
+        if hasShadow != resolvedHasShadow {
+            hasShadow = resolvedHasShadow
+            invalidateShadow()
+        }
 
         if isArrangeMode {
             level = .floating
@@ -325,8 +337,16 @@ final class DesktopCardWindowController: NSObject, NSWindowDelegate {
         hostingView.rootView = view
     }
 
-    func applyPresentationMode(isArrangeMode: Bool, floatOnTop: Bool) {
-        panel.applyPresentationMode(isArrangeMode: isArrangeMode, floatOnTop: floatOnTop)
+    func applyPresentationMode(
+        isArrangeMode: Bool,
+        floatOnTop: Bool,
+        shouldShowShadow: Bool = true
+    ) {
+        panel.applyPresentationMode(
+            isArrangeMode: isArrangeMode,
+            floatOnTop: floatOnTop,
+            shouldShowShadow: shouldShowShadow
+        )
         hostingView.isArrangeModeActive = isArrangeMode
         resizeHandleView.isArrangeModeActive = isArrangeMode
     }

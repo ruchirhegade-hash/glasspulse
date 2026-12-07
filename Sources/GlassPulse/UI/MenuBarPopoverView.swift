@@ -3,9 +3,9 @@ import GlassPulseCore
 import SwiftUI
 
 /// Compact frosted-glass Menu Bar popover offering live readouts across all four Metric Kinds,
-/// Arrange Mode, Float on Top, quick Appearance toggles (Graphs & Details), per-Card visibility
-/// controls with live Screen Points and dimensions, saved Spot management, Open Settings…,
-/// Reset Layout, and Quit.
+/// Arrange Mode, Float on Top, quick Appearance controls (Graphs, Details, and Gauge Style),
+/// per-Card visibility controls with live Screen Points and dimensions, saved Spot management,
+/// Open Settings…, Reset Layout, and Quit.
 struct MenuBarPopoverView: View {
     let controller: GlassPulseController
     let onOpenSettings: () -> Void
@@ -216,7 +216,7 @@ struct MenuBarPopoverView: View {
                     .fill(Color.primary.opacity(0.05))
             )
 
-            // Quick compact Appearance toggles for Graphs and Details
+            // Quick compact Appearance toggles for Graphs, Details, and Gauge Style
             HStack(spacing: 6) {
                 compactAppearanceToggle(
                     title: "Graphs",
@@ -238,7 +238,72 @@ struct MenuBarPopoverView: View {
                     )
                 )
             }
+
+            compactGaugeStyleControl
         }
+    }
+
+    private var compactGaugeStyleControl: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "gauge.with.needle")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            Text("Gauge Style")
+                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .foregroundStyle(.primary)
+
+            Spacer(minLength: 4)
+
+            Menu {
+                ForEach(GlassPulseCore.GaugeStyle.allCases) { style in
+                    Button {
+                        controller.setGaugeStyle(style)
+                    } label: {
+                        if controller.deck.appearance.gaugeStyle == style {
+                            Label(style.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(style.displayName)
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(controller.deck.appearance.gaugeStyle.displayName)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3.5)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+                )
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Choose the Gauge Style for Cards")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
     }
 
     private var arrangeButtonForeground: Color {
