@@ -8,6 +8,7 @@ import SwiftUI
 struct SettingsSnapshot: Equatable, Sendable {
     var deck: Deck
     var sample: TelemetrySample
+    var historyByMetric: [MetricKind: [Double]]
     var hasReceivedLiveSample: Bool
     var isArrangeMode: Bool
     var supervisorStatus: SupervisorStatus
@@ -16,6 +17,7 @@ struct SettingsSnapshot: Equatable, Sendable {
     init(
         deck: Deck,
         sample: TelemetrySample,
+        historyByMetric: [MetricKind: [Double]] = [:],
         hasReceivedLiveSample: Bool = true,
         isArrangeMode: Bool = false,
         supervisorStatus: SupervisorStatus = .disabled,
@@ -23,6 +25,7 @@ struct SettingsSnapshot: Equatable, Sendable {
     ) {
         self.deck = deck
         self.sample = sample
+        self.historyByMetric = historyByMetric
         self.hasReceivedLiveSample = hasReceivedLiveSample
         self.isArrangeMode = isArrangeMode
         self.supervisorStatus = supervisorStatus
@@ -216,7 +219,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 22)
                 .padding(.vertical, 12)
         }
-        .frame(minWidth: 500, idealWidth: 580, maxWidth: .infinity, minHeight: 520, idealHeight: 720, maxHeight: .infinity)
+        .frame(minWidth: 400, maxWidth: .infinity, minHeight: 400, maxHeight: .infinity)
         .onAppear {
             syncLocalControlsFromSnapshot()
         }
@@ -1864,6 +1867,10 @@ struct SettingsView: View {
     }
 
     private func previewHistory(for metric: MetricKind) -> [Double] {
+        if let realHistory = snapshot.historyByMetric[metric], realHistory.count >= 2 {
+            return realHistory
+        }
+
         let current: Double
         switch metric {
         case .cpu:

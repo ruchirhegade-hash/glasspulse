@@ -3,18 +3,22 @@ import GlassPulseCore
 import Observation
 import SwiftUI
 
-/// Main-actor application coordinator owning live telemetry polling, Deck persistence,
-/// Arrange Mode state, the Settings Window, the LaunchAgent Supervisor, and all desktop Card panels.
+/// Main-actor application coordinator owning live telemetry polling, live process polling,
+/// Deck persistence, Arrange Mode state, the unified GlassPulse application window,
+/// the LaunchAgent Supervisor, and all desktop Card panels.
 @MainActor
 @Observable
 final class GlassPulseController {
     private let telemetryEngine: TelemetryEngine
+    private let processProvider: LiveProcessProvider
     private let deckStore: DeckStore
     private let supervisorManager: SupervisorManager
 
     private(set) var deck: Deck
     private(set) var isArrangeMode: Bool = false
     private(set) var snapshot: TelemetrySnapshot
+    private(set) var loadAverage: LoadAverage
+    private(set) var processes: [ProcessSummary] = []
     private(set) var hasReceivedLiveSample: Bool = false
     private(set) var supervisorStatus: SupervisorStatus
     private(set) var supervisorError: String?
@@ -31,11 +35,11 @@ final class GlassPulseController {
     @ObservationIgnored
     var onStatusChanged: (() -> Void)?
 
-    /// Fired before opening the Settings Window when the Menu Bar popover should close cleanly.
+    /// Fired before opening the main window when the Menu Bar popover should close cleanly.
     @ObservationIgnored
     var onRequestClosePopover: (() -> Void)?
 
-    /// Optional quit hook used by the Settings Window footer action.
+    /// Optional quit hook used by the Settings footer action.
     @ObservationIgnored
     var onQuit: (() -> Void)?
 
@@ -44,9 +48,13 @@ final class GlassPulseController {
     @ObservationIgnored
     private var arrangeModeBannerController: ArrangeModeBannerController?
     @ObservationIgnored
-    private var settingsWindowController: SettingsWindowController?
+    private var mainWindowController: MainWindowController?
     @ObservationIgnored
     private var telemetryTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var processPollingTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var immediateProcessPollTask: Task<Void, Never>?
     @ObservationIgnored
     private var screenObserver: (any NSObjectProtocol)?
     @ObservationIgnored
@@ -56,17 +64,20 @@ final class GlassPulseController {
 
     init(
         telemetryEngine: TelemetryEngine = TelemetryEngine(),
+        processProvider: LiveProcessProvider = LiveProcessProvider(),
         deckStore: DeckStore? = nil,
         supervisorManager: SupervisorManager = SupervisorManager(),
         onQuit: (@MainActor () -> Void)? = nil
     ) {
         let resolvedStore = deckStore ?? DeckStore(defaultDisplayID: Self.primaryDisplayID())
         self.telemetryEngine = telemetryEngine
+        self.processProvider = processProvider
         self.deckStore = resolvedStore
         self.supervisorManager = supervisorManager
         self.onQuit = onQuit
         self.deck = resolvedStore.deck
         self.snapshot = Self.placeholderSnapshot()
+        self.loadAverage = LoadAverage.readCurrent()
         self.supervisorStatus = supervisorManager.status()
     }
 
@@ -75,19 +86,25 @@ final class GlassPulseController {
     func start() {
         registerScreenObserver()
         supervisorStatus = supervisorManager.status()
+        loadAverage = LoadAverage.readCurrent()
         syncAllPanels()
-        syncSettingsWindow()
+        syncMainWindow()
         startTelemetryPolling()
+        startProcessPolling()
     }
 
     func stop() {
         telemetryTask?.cancel()
         telemetryTask = nil
+        processPollingTask?.cancel()
+        processPollingTask = nil
+        immediateProcessPollTask?.cancel()
+        immediateProcessPollTask = nil
         removeEscapeKeyMonitors()
         arrangeModeBannerController?.close()
         arrangeModeBannerController = nil
-        settingsWindowController?.close()
-        settingsWindowController = nil
+        mainWindowController?.close()
+        mainWindowController = nil
         activeDragPoints.removeAll()
         activeResizeSizes.removeAll()
 
@@ -183,6 +200,22 @@ final class GlassPulseController {
         notifyStateChanged()
     }
 
+    var hasAnyVisibleDesktopCard: Bool {
+        MetricKind.allCases.contains { isCardVisible($0) }
+    }
+
+    func toggleAllDesktopCards() {
+        let shouldShow = !hasAnyVisibleDesktopCard
+        for metric in MetricKind.allCases {
+            deckStore.setCardVisible(metric, isVisible: shouldShow)
+        }
+        deck = deckStore.deck
+        activeDragPoints.removeAll()
+        activeResizeSizes.removeAll()
+        syncAllPanels()
+        notifyStateChanged()
+    }
+
     func setColorTheme(_ theme: CardColorTheme) {
         deckStore.setColorTheme(theme)
         deck = deckStore.deck
@@ -254,14 +287,25 @@ final class GlassPulseController {
         notifyStateChanged()
     }
 
-    func openSettingsWindow(closePopover: Bool = true) {
+    func openMainWindow(tab: MainWindowTab = .monitor, closePopover: Bool = true) {
         if closePopover {
             onRequestClosePopover?()
         }
         supervisorStatus = supervisorManager.status()
-        let windowController = ensureSettingsWindowController()
-        windowController.update(snapshot: makeSettingsSnapshot())
-        windowController.open()
+        loadAverage = LoadAverage.readCurrent()
+        let windowController = ensureMainWindowController()
+        windowController.update(
+            snapshot: makeSettingsSnapshot(),
+            historyByMetric: makeHistoryByMetric(),
+            loadAverage: loadAverage
+        )
+        windowController.updateProcesses(processes)
+        windowController.open(tab: tab)
+        pollProcessesImmediately()
+    }
+
+    func openSettingsWindow(closePopover: Bool = true) {
+        openMainWindow(tab: .settings, closePopover: closePopover)
     }
 
     func setSupervisorEnabled(_ enabled: Bool) {
@@ -400,15 +444,52 @@ final class GlassPulseController {
 
     private func applyTelemetrySnapshot(_ newSnapshot: TelemetrySnapshot) {
         snapshot = newSnapshot
+        loadAverage = LoadAverage.readCurrent()
         hasReceivedLiveSample = true
         syncAllCardContents()
         notifyStateChanged()
     }
 
-    // MARK: - Settings Window Synchronization
+    // MARK: - Process Polling
 
-    private func ensureSettingsWindowController() -> SettingsWindowController {
-        if let existing = settingsWindowController {
+    private func startProcessPolling() {
+        processPollingTask?.cancel()
+        processPollingTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                if let self, self.mainWindowController?.isVisible == true {
+                    let sampled = await self.processProvider.sampleAllAggregated()
+                    guard !Task.isCancelled else { break }
+                    self.applyProcesses(sampled)
+                }
+
+                do {
+                    try await Task.sleep(for: .seconds(2))
+                } catch {
+                    break
+                }
+            }
+        }
+    }
+
+    private func pollProcessesImmediately() {
+        immediateProcessPollTask?.cancel()
+        immediateProcessPollTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let sampled = await self.processProvider.sampleAllAggregated()
+            guard !Task.isCancelled else { return }
+            self.applyProcesses(sampled)
+        }
+    }
+
+    private func applyProcesses(_ newProcesses: [ProcessSummary]) {
+        processes = newProcesses
+        mainWindowController?.updateProcesses(newProcesses)
+    }
+
+    // MARK: - Main Window Synchronization
+
+    private func ensureMainWindowController() -> MainWindowController {
+        if let existing = mainWindowController {
             return existing
         }
 
@@ -466,12 +547,30 @@ final class GlassPulseController {
             }
         )
 
-        let created = SettingsWindowController(
+        let created = MainWindowController(
             initialSnapshot: makeSettingsSnapshot(),
-            actions: actions
+            actions: actions,
+            initialHistory: makeHistoryByMetric(),
+            initialLoadAverage: loadAverage,
+            initialProcesses: processes,
+            onToggleAllDesktopCards: { [weak self] in
+                self?.toggleAllDesktopCards()
+            }
         )
-        settingsWindowController = created
+        created.onVisibilityChanged = { [weak self] isVisible in
+            guard isVisible else { return }
+            self?.pollProcessesImmediately()
+        }
+        mainWindowController = created
         return created
+    }
+
+    private func makeHistoryByMetric() -> [MetricKind: [Double]] {
+        var result: [MetricKind: [Double]] = [:]
+        for metric in MetricKind.allCases {
+            result[metric] = snapshot.history.values(for: metric)
+        }
+        return result
     }
 
     private func makeSettingsSnapshot() -> SettingsSnapshot {
@@ -492,6 +591,7 @@ final class GlassPulseController {
         return SettingsSnapshot(
             deck: displayDeck,
             sample: snapshot.sample,
+            historyByMetric: makeHistoryByMetric(),
             hasReceivedLiveSample: hasReceivedLiveSample,
             isArrangeMode: isArrangeMode,
             supervisorStatus: supervisorStatus,
@@ -499,12 +599,16 @@ final class GlassPulseController {
         )
     }
 
-    private func syncSettingsWindow() {
-        settingsWindowController?.update(snapshot: makeSettingsSnapshot())
+    private func syncMainWindow() {
+        mainWindowController?.update(
+            snapshot: makeSettingsSnapshot(),
+            historyByMetric: makeHistoryByMetric(),
+            loadAverage: loadAverage
+        )
     }
 
     private func notifyStateChanged() {
-        syncSettingsWindow()
+        syncMainWindow()
         onStatusChanged?()
     }
 
@@ -660,7 +764,7 @@ final class GlassPulseController {
         guard activeDragPoints[metric] != clampedPoint else { return }
         activeDragPoints[metric] = clampedPoint
         updateCardContent(for: metric)
-        syncSettingsWindow()
+        syncMainWindow()
     }
 
     private func handleCardDragEnded(
@@ -714,7 +818,7 @@ final class GlassPulseController {
         activeResizeSizes[metric] = clampedSize
         activeDragPoints[metric] = clampedPoint
         updateCardContent(for: metric)
-        syncSettingsWindow()
+        syncMainWindow()
     }
 
     private func handleCardResizeEnded(
@@ -762,7 +866,7 @@ final class GlassPulseController {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.syncAllPanels()
-                self?.syncSettingsWindow()
+                self?.syncMainWindow()
             }
         }
     }
