@@ -4,10 +4,10 @@
 
 **Blocked by:** 09: Core Gauge Style, Background Opacity, Scales & Layout Geometry Solver
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `SettingsActions` adds `onSetGaugeStyle`, `onSetBackgroundOpacity`, `onSetNumberScale`, and `onSetGaugeScale` (with safe defaults so existing call sites compile until Ticket 12 wires them)
-- [ ] Live preview **Card** inside **SettingsView** renders immediately over a toggleable dark/light neutral wallpaper swatch reflecting live `AppearanceSettings` (Gauge Style, Background Opacity, Number Scale, Gauge Scale, Color Theme, Graphs, Secondary Stats)
-- [ ] **Gauge Style** selector displays all 5 styles (`Ring`, `Bar`, `Arc`, `Segmented`, `Number Only`) cleanly with zero colored glow
-- [ ] **Background Opacity** slider (`0%–100%`) plus quick presets (`0%`, `50%`, `100%`) and independent **Number Scale** + **Gauge Scale** sliders (`65%–160%`) + `Reset Scales` button update smoothly without interrupting drags
-- [ ] `swift build` and `swift test` pass cleanly with zero warnings
+- [x] `SettingsActions` adds `onSetGaugeStyle`, `onSetBackgroundOpacity`, `onSetNumberScale`, and `onSetGaugeScale` (with safe defaults so existing call sites compile until Ticket 12 wires them)
+- [x] Live preview **Card** inside **SettingsView** renders immediately over a toggleable dark/light neutral wallpaper swatch reflecting live `AppearanceSettings` (Gauge Style, Background Opacity, Number Scale, Gauge Scale, Color Theme, Graphs, Secondary Stats)
+- [x] **Gauge Style** selector displays all 5 styles (`Ring`, `Bar`, `Arc`, `Segmented`, `Number Only`) cleanly with zero colored glow
+- [x] **Background Opacity** slider (`0%–100%`) plus quick presets (`0%`, `50%`, `100%`) and independent **Number Scale** + **Gauge Scale** sliders (`65%–160%`) + `Reset Scales` button update smoothly without interrupting drags
+- [x] `swift build` and `swift test` pass cleanly with zero warnings
