@@ -443,25 +443,17 @@ struct MonitorDashboardView: View {
         }
     }
 
-    // MARK: - Side Mode (Percentages Only + #1 Top Process)
+    // MARK: - Side Mode (Vertical Percentages Stack + #1 Top Process)
 
     private func sideMonitorContent(width: CGFloat) -> some View {
         let isCompact = width < 320
         let horizontalPadding: CGFloat = isCompact ? 10 : 14
-        let gridSpacing: CGFloat = isCompact ? 8 : 10
+        let stackSpacing: CGFloat = isCompact ? 8 : 10
 
         return ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: gridSpacing) {
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: gridSpacing),
-                        GridItem(.flexible(), spacing: gridSpacing),
-                    ],
-                    spacing: gridSpacing
-                ) {
-                    ForEach(MetricKind.allCases) { metric in
-                        sideMetricTile(for: metric, isCompact: isCompact)
-                    }
+            VStack(alignment: .leading, spacing: stackSpacing) {
+                ForEach(MetricKind.allCases) { metric in
+                    sideMetricRow(for: metric, isCompact: isCompact)
                 }
 
                 sideTopProcessSection(isCompact: isCompact)
@@ -471,11 +463,11 @@ struct MonitorDashboardView: View {
         }
     }
 
-    private func sideMetricTile(for metric: MetricKind, isCompact: Bool) -> some View {
+    private func sideMetricRow(for metric: MetricKind, isCompact: Bool) -> some View {
         let readout = sideMetricReadout(for: metric)
-        let baseFontSize: CGFloat = isCompact ? 30 : 38
+        let baseFontSize: CGFloat = isCompact ? 26 : 32
         let scale = CGFloat(AppearanceSettings.clampScale(appearance.numberScale))
-        let resolvedFontSize = min(max(baseFontSize * scale, 20), 64)
+        let resolvedFontSize = min(max(baseFontSize * scale, 18), 54)
         let valueColor: Color = if readout.isDimmed {
             palette.secondaryForeground
         } else {
@@ -483,26 +475,27 @@ struct MonitorDashboardView: View {
         }
 
         return dashboardSection(padding: isCompact ? 10 : 12) {
-            VStack(alignment: .leading, spacing: isCompact ? 6 : 8) {
-                HStack(spacing: 5) {
+            HStack(alignment: .center, spacing: 8) {
+                HStack(spacing: 6) {
                     Image(systemName: metric.symbolName)
-                        .font(.system(size: isCompact ? 10.5 : 11.5, weight: .semibold))
+                        .font(.system(size: isCompact ? 11.5 : 13, weight: .semibold))
                         .foregroundStyle(palette.accent)
+                        .frame(width: 16, alignment: .center)
 
                     Text(Self.sideMetricTitle(for: metric))
-                        .font(.system(size: isCompact ? 11 : 12, weight: .semibold, design: .rounded))
+                        .font(.system(size: isCompact ? 12.5 : 13.5, weight: .semibold, design: .rounded))
                         .foregroundStyle(palette.secondaryForeground)
                         .lineLimit(1)
-
-                    Spacer(minLength: 0)
                 }
+
+                Spacer(minLength: 8)
 
                 Text(readout.valueText)
                     .font(.system(size: resolvedFontSize, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(valueColor)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.5)
+                    .minimumScaleFactor(0.6)
                     .contentTransition(.numericText())
             }
             .frame(maxWidth: .infinity, alignment: .leading)
