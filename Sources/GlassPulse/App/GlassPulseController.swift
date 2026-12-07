@@ -265,6 +265,24 @@ final class GlassPulseController {
         notifyStateChanged()
     }
 
+    func setMonitorMode(_ mode: MonitorDisplayMode) {
+        deckStore.setMonitorMode(mode)
+        deck = deckStore.deck
+        notifyStateChanged()
+    }
+
+    func toggleMonitorMode() {
+        let nextMode: MonitorDisplayMode = deck.appearance.monitorMode == .side ? .full : .side
+        setMonitorMode(nextMode)
+    }
+
+    func setWindowOpacity(_ opacity: Double) {
+        deckStore.setWindowOpacity(opacity)
+        deck = deckStore.deck
+        mainWindowController?.applyWindowOpacity(deck.appearance.windowOpacity)
+        notifyStateChanged()
+    }
+
     func resizeCard(_ metric: MetricKind, to size: CardSize) {
         let layout = deck.cards[metric] ?? deckStore.cardLayout(for: metric)
         let bounds = resolvedBounds(for: layout.point.displayID)
@@ -300,6 +318,7 @@ final class GlassPulseController {
             loadAverage: loadAverage
         )
         windowController.updateProcesses(processes)
+        windowController.applyWindowOpacity(deck.appearance.windowOpacity)
         windowController.open(tab: tab)
         pollProcessesImmediately()
     }
@@ -523,6 +542,12 @@ final class GlassPulseController {
             },
             onSetShowSecondaryStats: { [weak self] show in
                 self?.setShowSecondaryStats(show)
+            },
+            onSetMonitorMode: { [weak self] mode in
+                self?.setMonitorMode(mode)
+            },
+            onSetWindowOpacity: { [weak self] opacity in
+                self?.setWindowOpacity(opacity)
             },
             onResizeAllCards: { [weak self] size in
                 self?.resizeAllCards(to: size)

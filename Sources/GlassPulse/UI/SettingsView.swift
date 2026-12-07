@@ -45,6 +45,8 @@ struct SettingsActions: Sendable {
     var onSetGaugeScale: @MainActor @Sendable (Double) -> Void
     var onSetShowGraphs: @MainActor @Sendable (Bool) -> Void
     var onSetShowSecondaryStats: @MainActor @Sendable (Bool) -> Void
+    var onSetMonitorMode: @MainActor @Sendable (MonitorDisplayMode) -> Void
+    var onSetWindowOpacity: @MainActor @Sendable (Double) -> Void
     var onResizeAllCards: @MainActor @Sendable (CardSize) -> Void
     var onResizeCard: @MainActor @Sendable (MetricKind, CardSize) -> Void
     var onSnapCardToSpot: @MainActor @Sendable (MetricKind, UUID) -> Void
@@ -64,6 +66,8 @@ struct SettingsActions: Sendable {
         onSetGaugeScale: @escaping @MainActor @Sendable (Double) -> Void = { _ in },
         onSetShowGraphs: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
         onSetShowSecondaryStats: @escaping @MainActor @Sendable (Bool) -> Void = { _ in },
+        onSetMonitorMode: @escaping @MainActor @Sendable (MonitorDisplayMode) -> Void = { _ in },
+        onSetWindowOpacity: @escaping @MainActor @Sendable (Double) -> Void = { _ in },
         onResizeAllCards: @escaping @MainActor @Sendable (CardSize) -> Void = { _ in },
         onResizeCard: @escaping @MainActor @Sendable (MetricKind, CardSize) -> Void = { _, _ in },
         onSnapCardToSpot: @escaping @MainActor @Sendable (MetricKind, UUID) -> Void = { _, _ in },
@@ -82,6 +86,8 @@ struct SettingsActions: Sendable {
         self.onSetGaugeScale = onSetGaugeScale
         self.onSetShowGraphs = onSetShowGraphs
         self.onSetShowSecondaryStats = onSetShowSecondaryStats
+        self.onSetMonitorMode = onSetMonitorMode
+        self.onSetWindowOpacity = onSetWindowOpacity
         self.onResizeAllCards = onResizeAllCards
         self.onResizeCard = onResizeCard
         self.onSnapCardToSpot = onSnapCardToSpot
@@ -166,9 +172,11 @@ struct SettingsView: View {
     @State private var previewBackdrop: PreviewBackdrop = .dark
 
     @State private var isDraggingBackgroundOpacity = false
+    @State private var isDraggingWindowOpacity = false
     @State private var isDraggingNumberScale = false
     @State private var isDraggingGaugeScale = false
     @State private var draftBackgroundOpacity: Double = AppearanceSettings.default.backgroundOpacity
+    @State private var draftWindowOpacity: Double = AppearanceSettings.default.windowOpacity
     @State private var draftNumberScale: Double = AppearanceSettings.default.numberScale
     @State private var draftGaugeScale: Double = AppearanceSettings.default.gaugeScale
 
@@ -190,6 +198,13 @@ struct SettingsView: View {
         ("100%", 1.0),
     ]
 
+    private static let windowOpacityPresets: [(title: String, value: Double)] = [
+        ("0%", 0.0),
+        ("35%", 0.35),
+        ("70%", 0.70),
+        ("100%", 1.0),
+    ]
+
     private static let sizePresets: [(title: String, size: CardSize)] = [
         ("Compact", .compact),
         ("Standard", .standard),
@@ -207,7 +222,7 @@ struct SettingsView: View {
                     spotsSection
                     supervisorSection
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 16)
                 .padding(.top, 14)
                 .padding(.bottom, 22)
             }
@@ -216,10 +231,10 @@ struct SettingsView: View {
                 .opacity(0.28)
 
             footerBar
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 12)
         }
-        .frame(minWidth: 400, maxWidth: .infinity, minHeight: 400, maxHeight: .infinity)
+        .frame(minWidth: 240, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
         .onAppear {
             syncLocalControlsFromSnapshot()
         }
@@ -240,6 +255,11 @@ struct SettingsView: View {
         .onChange(of: appearance.backgroundOpacity) { _, newValue in
             if !isDraggingBackgroundOpacity {
                 draftBackgroundOpacity = newValue
+            }
+        }
+        .onChange(of: appearance.windowOpacity) { _, newValue in
+            if !isDraggingWindowOpacity {
+                draftWindowOpacity = newValue
             }
         }
         .onChange(of: appearance.numberScale) { _, newValue in
@@ -296,7 +316,10 @@ struct SettingsView: View {
             }
 
             // Live 4-metric monochrome readout strip
-            HStack(spacing: 8) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 84), spacing: 8)],
+                spacing: 8
+            ) {
                 ForEach(MetricKind.allCases) { metric in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 4) {
@@ -576,12 +599,22 @@ struct SettingsView: View {
 
                     rowDivider
 
-                    gaugeStyleBlock
+                    windowOpacityBlock
+                        .padding(12)
+
+                    rowDivider
+
+                    monitorModeBlock
                         .padding(12)
 
                     rowDivider
 
                     backgroundOpacityBlock
+                        .padding(12)
+
+                    rowDivider
+
+                    gaugeStyleBlock
                         .padding(12)
 
                     rowDivider
@@ -604,7 +637,7 @@ struct SettingsView: View {
 
                         // Built-in Color Theme presets
                         LazyVGrid(
-                            columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6),
+                            columns: [GridItem(.adaptive(minimum: 56), spacing: 8)],
                             spacing: 8
                         ) {
                             ForEach(CardColorTheme.presets, id: \.self) { theme in
@@ -701,71 +734,17 @@ struct SettingsView: View {
         let previewSize = livePreviewCardSize
 
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                HStack(spacing: 4) {
-                    ForEach(MetricKind.allCases) { metric in
-                        let isSelected = previewMetric == metric
-                        Button {
-                            previewMetric = metric
-                        } label: {
-                            Text(metric.shortTitle.uppercased())
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                .foregroundStyle(
-                                    isSelected
-                                        ? Color(nsColor: .windowBackgroundColor)
-                                        : .secondary
-                                )
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill(isSelected ? Color.primary : Color.primary.opacity(0.06))
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help("Preview the \(metric.title) Card")
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    previewMetricButtons
+                    Spacer(minLength: 8)
+                    previewBackdropToggle
                 }
 
-                Spacer(minLength: 8)
-
-                HStack(spacing: 2) {
-                    ForEach(PreviewBackdrop.allCases) { backdrop in
-                        let isSelected = previewBackdrop == backdrop
-                        Button {
-                            previewBackdrop = backdrop
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: backdrop.symbolName)
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                Text(backdrop.title)
-                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            }
-                            .foregroundStyle(
-                                isSelected
-                                    ? Color(nsColor: .windowBackgroundColor)
-                                    : .secondary
-                            )
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(isSelected ? Color.primary : Color.clear)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .help("Preview over a \(backdrop.title.lowercased()) neutral wallpaper")
-                    }
+                VStack(alignment: .leading, spacing: 6) {
+                    previewMetricButtons
+                    previewBackdropToggle
                 }
-                .padding(2)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color.primary.opacity(0.06))
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
-                )
             }
 
             GeometryReader { proxy in
@@ -801,6 +780,181 @@ struct SettingsView: View {
                 )
             }
             .frame(height: 186)
+        }
+    }
+
+    private var previewMetricButtons: some View {
+        HStack(spacing: 4) {
+            ForEach(MetricKind.allCases) { metric in
+                let isSelected = previewMetric == metric
+                Button {
+                    previewMetric = metric
+                } label: {
+                    Text(metric.shortTitle.uppercased())
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(
+                            isSelected
+                                ? Color(nsColor: .windowBackgroundColor)
+                                : .secondary
+                        )
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? Color.primary : Color.primary.opacity(0.06))
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("Preview the \(metric.title) Card")
+            }
+        }
+    }
+
+    private var previewBackdropToggle: some View {
+        HStack(spacing: 2) {
+            ForEach(PreviewBackdrop.allCases) { backdrop in
+                let isSelected = previewBackdrop == backdrop
+                Button {
+                    previewBackdrop = backdrop
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: backdrop.symbolName)
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(backdrop.title)
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    }
+                    .foregroundStyle(
+                        isSelected
+                            ? Color(nsColor: .windowBackgroundColor)
+                            : .secondary
+                    )
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(isSelected ? Color.primary : Color.clear)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Preview over a \(backdrop.title.lowercased()) neutral wallpaper")
+            }
+        }
+        .padding(2)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
+        )
+    }
+
+    private var windowOpacityBlock: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            sliderRow(
+                title: "App Window Opacity",
+                valueText: Self.formatPercent(activeWindowOpacity),
+                value: quantizedSliderBinding(
+                    activeValue: activeWindowOpacity,
+                    draft: $draftWindowOpacity,
+                    isDragging: $isDraggingWindowOpacity,
+                    clamp: AppearanceSettings.clampOpacity,
+                    commit: actions.onSetWindowOpacity
+                ),
+                range: AppearanceSettings.backgroundOpacityRange,
+                step: 0.01,
+                onEditingChanged: sliderEditingHandler(
+                    isDragging: $isDraggingWindowOpacity,
+                    draft: $draftWindowOpacity,
+                    persistedValue: appearance.windowOpacity,
+                    clamp: AppearanceSettings.clampOpacity,
+                    commit: actions.onSetWindowOpacity
+                )
+            )
+
+            HStack(spacing: 6) {
+                ForEach(Self.windowOpacityPresets, id: \.title) { preset in
+                    let isSelected = abs(activeWindowOpacity - preset.value) < 0.005
+                    Button {
+                        isDraggingWindowOpacity = false
+                        draftWindowOpacity = preset.value
+                        actions.onSetWindowOpacity(preset.value)
+                    } label: {
+                        Text(preset.title)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(
+                                isSelected
+                                    ? Color(nsColor: .windowBackgroundColor)
+                                    : .secondary
+                            )
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3.5)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(isSelected ? Color.primary : Color.primary.opacity(0.06))
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(
+                                        Color.primary.opacity(isSelected ? 0.90 : 0.10),
+                                        lineWidth: 0.5
+                                    )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Spacer(minLength: 8)
+            }
+
+            Text("Adjusts this GlassPulse window's frosted backdrop and section boxes independently from desktop Cards.")
+                .font(.system(size: 11, weight: .regular, design: .rounded))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var monitorModeBlock: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Monitor Mode")
+                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(.primary)
+
+                Spacer(minLength: 6)
+
+                Text("⌘⇧M")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                            .fill(Color.primary.opacity(0.07))
+                    )
+            }
+
+            Picker(
+                "Monitor Mode",
+                selection: Binding(
+                    get: { appearance.monitorMode },
+                    set: { actions.onSetMonitorMode($0) }
+                )
+            ) {
+                ForEach(MonitorDisplayMode.allCases) { mode in
+                    Text(mode.displayName)
+                        .tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+
+            Text("Side mode shows only live percentages and the #1 top process.")
+                .font(.system(size: 11, weight: .regular, design: .rounded))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -885,7 +1039,7 @@ struct SettingsView: View {
             }
 
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 5),
+                columns: [GridItem(.adaptive(minimum: 62), spacing: 7)],
                 spacing: 7
             ) {
                 ForEach(GlassPulseCore.GaugeStyle.allCases) { style in
@@ -1780,6 +1934,10 @@ struct SettingsView: View {
         isDraggingBackgroundOpacity ? draftBackgroundOpacity : appearance.backgroundOpacity
     }
 
+    private var activeWindowOpacity: Double {
+        isDraggingWindowOpacity ? draftWindowOpacity : appearance.windowOpacity
+    }
+
     private var activeNumberScale: Double {
         isDraggingNumberScale ? draftNumberScale : appearance.numberScale
     }
@@ -1937,6 +2095,7 @@ struct SettingsView: View {
         draftWidth = selectedTargetCardSize.width
         draftHeight = selectedTargetCardSize.height
         draftBackgroundOpacity = appearance.backgroundOpacity
+        draftWindowOpacity = appearance.windowOpacity
         draftNumberScale = appearance.numberScale
         draftGaugeScale = appearance.gaugeScale
         syncCustomColor(from: appearance.colorTheme)

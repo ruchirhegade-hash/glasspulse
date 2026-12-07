@@ -241,7 +241,62 @@ struct MenuBarPopoverView: View {
             }
 
             compactGaugeStyleControl
+            compactMonitorModeControl
         }
+    }
+
+    private var compactMonitorModeControl: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sidebar.right")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+
+            Text("Monitor Mode")
+                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .foregroundStyle(.primary)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 2) {
+                ForEach(MonitorDisplayMode.allCases) { mode in
+                    let isSelected = controller.deck.appearance.monitorMode == mode
+                    Button {
+                        controller.setMonitorMode(mode)
+                    } label: {
+                        Text(mode.displayName)
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(
+                                isSelected
+                                    ? Color(nsColor: .windowBackgroundColor)
+                                    : .secondary
+                            )
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                    .fill(isSelected ? Color.primary : Color.clear)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(2)
+            .background(
+                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                    .fill(Color.primary.opacity(0.07))
+            )
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.primary.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
+        )
+        .help("Switch between Full Monitor dashboard and compact Side Mode (⌘⇧M)")
     }
 
     private var compactGaugeStyleControl: some View {

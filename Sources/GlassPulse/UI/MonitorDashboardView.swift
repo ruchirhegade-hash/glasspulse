@@ -97,6 +97,16 @@ struct MonitorDashboardView: View {
     private var appearance: AppearanceSettings { snapshot.deck.appearance }
     private var palette: CardPalette { CardPalette(theme: appearance.colorTheme) }
 
+    private var resolvedWindowOpacity: Double {
+        AppearanceSettings.clampOpacity(appearance.windowOpacity)
+    }
+
+    /// Scales inner section card fills and borders smoothly with App Window Opacity,
+    /// snapping cleanly to `0.0` at or below `AppearanceSettings.backdropHideThreshold`.
+    private var surfaceBackdropOpacity: Double {
+        resolvedWindowOpacity <= AppearanceSettings.backdropHideThreshold ? 0.0 : resolvedWindowOpacity
+    }
+
     /// Stable dashboard gauge geometry preserving the Deck's selected `GaugeStyle` and `ColorTheme`.
     private var dashboardGaugeAppearance: AppearanceSettings {
         AppearanceSettings(
@@ -111,70 +121,87 @@ struct MonitorDashboardView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            topChromeBar
+        GeometryReader { proxy in
+            let width = proxy.size.width
 
-            Divider()
-                .opacity(0.24)
+            VStack(spacing: 0) {
+                topChromeBar(width: width)
 
-            Group {
-                switch viewModel.selectedTab {
-                case .monitor:
-                    monitorTabContent
-                case .settings:
-                    SettingsView(viewModel: viewModel.settingsViewModel)
+                Divider()
+                    .opacity(0.24 * surfaceBackdropOpacity)
+
+                Group {
+                    switch viewModel.selectedTab {
+                    case .monitor:
+                        monitorTabContent(width: width)
+                    case .settings:
+                        SettingsView(viewModel: viewModel.settingsViewModel)
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: width, height: proxy.size.height)
         }
-        .frame(minWidth: 420, maxWidth: .infinity, minHeight: 540, maxHeight: .infinity)
+        .frame(minWidth: 260, maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
     }
 
     // MARK: - Top Chrome Bar
 
-    private var topChromeBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                tabSwitcher
+    private func topChromeBar(width: CGFloat) -> some View {
+        let isCompactChrome = width < 400
+        let horizontalPadding: CGFloat = width < 320 ? 10 : 14
 
-                Spacer(minLength: 6)
+        return VStack(spacing: 8) {
+            HStack(spacing: isCompactChrome ? 6 : 8) {
+                tabSwitcher(isCompact: isCompactChrome)
 
-                HStack(spacing: 6) {
-                    desktopCardsToggleButton
-                    arrangeModeToggleButton
+                Spacer(minLength: 4)
+
+                HStack(spacing: isCompactChrome ? 4 : 6) {
+                    desktopCardsToggleButton(isCompact: isCompactChrome)
+                    arrangeModeToggleButton(isCompact: isCompactChrome)
                 }
             }
 
             HStack(spacing: 8) {
-                loadAveragePill
+                if viewModel.selectedTab == .monitor {
+                    monitorModeSwitcher
+                } else if !isCompactChrome {
+                    loadAveragePill
+                }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
+
+                if viewModel.selectedTab == .monitor, !isCompactChrome {
+                    loadAveragePill
+                }
 
                 TimelineView(.periodic(from: .now, by: 1.0)) { context in
                     liveClockPill(date: context.date)
                 }
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, horizontalPadding)
         .padding(.top, 8)
         .padding(.bottom, 10)
     }
 
-    private var tabSwitcher: some View {
+    private func tabSwitcher(isCompact: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(MainWindowTab.allCases) { tab in
                 let isSelected = viewModel.selectedTab == tab
                 Button {
                     viewModel.selectedTab = tab
                 } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: isCompact ? 4 : 5) {
                         Image(systemName: tab.symbolName)
-                            .font(.system(size: 10.5, weight: .semibold))
+                            .font(.system(size: isCompact ? 10 : 10.5, weight: .semibold))
                         Text(tab.title)
-                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .font(.system(size: isCompact ? 11 : 11.5, weight: .semibold, design: .rounded))
+                            .lineLimit(1)
                     }
                     .foregroundStyle(isSelected ? Color.black.opacity(0.92) : palette.secondaryForeground)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, isCompact ? 8 : 10)
                     .padding(.vertical, 5)
                     .background(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -187,15 +214,56 @@ struct MonitorDashboardView: View {
         .padding(2.5)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color.white.opacity(0.07))
+                .fill(Color.white.opacity(0.07 * surfaceBackdropOpacity))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.14), lineWidth: 1.0)
+                .strokeBorder(Color.white.opacity(0.14 * surfaceBackdropOpacity), lineWidth: 1.0)
         )
     }
 
-    private var desktopCardsToggleButton: some View {
+    private var monitorModeSwitcher: some View {
+        let backdropOpacity = surfaceBackdropOpacity
+        return HStack(spacing: 2) {
+            ForEach(MonitorDisplayMode.allCases) { mode in
+                monitorModeButton(for: mode)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.white.opacity(0.06 * backdropOpacity))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.13 * backdropOpacity), lineWidth: 1.0)
+        )
+        .help("Switch between Full Monitor dashboard and compact Side Mode (⌘⇧M)")
+    }
+
+    private func monitorModeButton(for mode: MonitorDisplayMode) -> some View {
+        let isSelected = appearance.monitorMode == mode
+        let textColor: Color = isSelected ? Color.black.opacity(0.92) : palette.secondaryForeground
+        let fillColor: Color = isSelected ? Color.white.opacity(0.92) : Color.clear
+
+        return Button {
+            viewModel.settingsViewModel.actions.onSetMonitorMode(mode)
+        } label: {
+            Text(mode.displayName)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .lineLimit(1)
+                .foregroundStyle(textColor)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(fillColor)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func desktopCardsToggleButton(isCompact: Bool) -> some View {
         let anyVisible = viewModel.hasAnyVisibleDesktopCard
         return Button {
             viewModel.onToggleAllDesktopCards()
@@ -203,21 +271,27 @@ struct MonitorDashboardView: View {
             HStack(spacing: 5) {
                 Image(systemName: anyVisible ? "square.grid.2x2.fill" : "square.grid.2x2")
                     .font(.system(size: 10.5, weight: .semibold))
-                Text("Desktop Cards")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .lineLimit(1)
+                if !isCompact {
+                    Text("Desktop Cards")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                }
             }
             .foregroundStyle(anyVisible ? palette.foreground : palette.secondaryForeground)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, isCompact ? 7.5 : 9)
             .padding(.vertical, 5.5)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(anyVisible ? palette.controlAccentFill : Color.white.opacity(0.06))
+                    .fill(
+                        (anyVisible ? palette.controlAccentFill : Color.white.opacity(0.06))
+                            .opacity(surfaceBackdropOpacity)
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
-                        anyVisible ? palette.controlAccentBorder : Color.white.opacity(0.14),
+                        (anyVisible ? palette.controlAccentBorder : Color.white.opacity(0.14))
+                            .opacity(surfaceBackdropOpacity),
                         lineWidth: 1.0
                     )
             )
@@ -226,7 +300,7 @@ struct MonitorDashboardView: View {
         .help(anyVisible ? "Hide all 4 desktop Cards" : "Show all 4 desktop Cards")
     }
 
-    private var arrangeModeToggleButton: some View {
+    private func arrangeModeToggleButton(isCompact: Bool) -> some View {
         let isArrangeActive = snapshot.isArrangeMode
         return Button {
             viewModel.settingsViewModel.actions.onToggleArrangeMode()
@@ -239,21 +313,29 @@ struct MonitorDashboardView: View {
                 )
                 .font(.system(size: 10.5, weight: .semibold))
 
-                Text("Arrange")
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .lineLimit(1)
+                if !isCompact {
+                    Text("Arrange")
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .lineLimit(1)
+                }
             }
             .foregroundStyle(isArrangeActive ? Color.black.opacity(0.92) : palette.secondaryForeground)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, isCompact ? 7.5 : 9)
             .padding(.vertical, 5.5)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isArrangeActive ? Color.white.opacity(0.92) : Color.white.opacity(0.06))
+                    .fill(
+                        isArrangeActive
+                            ? Color.white.opacity(0.92)
+                            : Color.white.opacity(0.06 * surfaceBackdropOpacity)
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .strokeBorder(
-                        isArrangeActive ? Color.white.opacity(0.95) : Color.white.opacity(0.14),
+                        isArrangeActive
+                            ? Color.white.opacity(0.95)
+                            : Color.white.opacity(0.14 * surfaceBackdropOpacity),
                         lineWidth: 1.0
                     )
             )
@@ -288,11 +370,11 @@ struct MonitorDashboardView: View {
         .padding(.vertical, 4)
         .background(
             Capsule(style: .continuous)
-                .fill(Color.white.opacity(0.055))
+                .fill(Color.white.opacity(0.055 * surfaceBackdropOpacity))
         )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1.0)
+                .strokeBorder(Color.white.opacity(0.12 * surfaceBackdropOpacity), lineWidth: 1.0)
         )
     }
 
@@ -311,46 +393,280 @@ struct MonitorDashboardView: View {
         .padding(.vertical, 4)
         .background(
             Capsule(style: .continuous)
-                .fill(Color.white.opacity(0.055))
+                .fill(Color.white.opacity(0.055 * surfaceBackdropOpacity))
         )
         .overlay(
             Capsule(style: .continuous)
-                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1.0)
+                .strokeBorder(Color.white.opacity(0.12 * surfaceBackdropOpacity), lineWidth: 1.0)
         )
     }
 
     // MARK: - Monitor Tab
 
-    private var monitorTabContent: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-            let isWideLayout = width >= 640
-            let isNarrowLayout = width < 480
+    @ViewBuilder
+    private func monitorTabContent(width: CGFloat) -> some View {
+        switch appearance.monitorMode {
+        case .full:
+            fullMonitorContent(width: width)
+        case .side:
+            sideMonitorContent(width: width)
+        }
+    }
 
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 12) {
-                    cpuHeroSection(isNarrow: isNarrowLayout)
+    private func fullMonitorContent(width: CGFloat) -> some View {
+        let isWideLayout = width >= 640
+        let isNarrowLayout = width < 480
+        let horizontalPadding: CGFloat = width < 320 ? 10 : 14
 
-                    if isWideLayout {
-                        HStack(alignment: .top, spacing: 12) {
-                            memorySection
-                                .frame(maxWidth: .infinity)
-                            gpuSection
-                                .frame(maxWidth: .infinity)
-                        }
-                        powerSection
-                    } else {
+        return ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 12) {
+                cpuHeroSection(isNarrow: isNarrowLayout)
+
+                if isWideLayout {
+                    HStack(alignment: .top, spacing: 12) {
                         memorySection
+                            .frame(maxWidth: .infinity)
                         gpuSection
-                        powerSection
+                            .frame(maxWidth: .infinity)
                     }
-
-                    processListSection(isNarrow: isNarrowLayout)
+                    powerSection
+                } else {
+                    memorySection
+                    gpuSection
+                    powerSection
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
+
+                processListSection(isNarrow: isNarrowLayout)
+            }
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, 12)
+        }
+    }
+
+    // MARK: - Side Mode (Percentages Only + #1 Top Process)
+
+    private func sideMonitorContent(width: CGFloat) -> some View {
+        let isCompact = width < 320
+        let horizontalPadding: CGFloat = isCompact ? 10 : 14
+        let gridSpacing: CGFloat = isCompact ? 8 : 10
+
+        return ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: gridSpacing) {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: gridSpacing),
+                        GridItem(.flexible(), spacing: gridSpacing),
+                    ],
+                    spacing: gridSpacing
+                ) {
+                    ForEach(MetricKind.allCases) { metric in
+                        sideMetricTile(for: metric, isCompact: isCompact)
+                    }
+                }
+
+                sideTopProcessSection(isCompact: isCompact)
+            }
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private func sideMetricTile(for metric: MetricKind, isCompact: Bool) -> some View {
+        let readout = sideMetricReadout(for: metric)
+        let baseFontSize: CGFloat = isCompact ? 30 : 38
+        let scale = CGFloat(AppearanceSettings.clampScale(appearance.numberScale))
+        let resolvedFontSize = min(max(baseFontSize * scale, 20), 64)
+        let valueColor: Color = if readout.isDimmed {
+            palette.secondaryForeground
+        } else {
+            palette.isMonochrome ? palette.foreground : palette.accent
+        }
+
+        return dashboardSection(padding: isCompact ? 10 : 12) {
+            VStack(alignment: .leading, spacing: isCompact ? 6 : 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: metric.symbolName)
+                        .font(.system(size: isCompact ? 10.5 : 11.5, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+
+                    Text(Self.sideMetricTitle(for: metric))
+                        .font(.system(size: isCompact ? 11 : 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(palette.secondaryForeground)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 0)
+                }
+
+                Text(readout.valueText)
+                    .font(.system(size: resolvedFontSize, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(valueColor)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .contentTransition(.numericText())
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func sideMetricReadout(for metric: MetricKind) -> (valueText: String, isDimmed: Bool) {
+        guard snapshot.hasReceivedLiveSample else {
+            return ("--%", true)
+        }
+
+        switch metric {
+        case .cpu:
+            return ("\(Int(sample.cpu.totalPercent.rounded()))%", false)
+        case .memory:
+            return ("\(Int(sample.memory.percent.rounded()))%", false)
+        case .gpu:
+            if sample.gpu.isAvailable {
+                return ("\(Int(sample.gpu.devicePercent.rounded()))%", false)
+            }
+            return ("N/A", true)
+        case .power:
+            if let battery = sample.power.batteryPercent {
+                return ("\(Int(battery.rounded()))%", false)
+            }
+            return (Self.thermalShortLabel(sample.power.thermalLevel), false)
+        }
+    }
+
+    private static func sideMetricTitle(for metric: MetricKind) -> String {
+        switch metric {
+        case .cpu:
+            "CPU"
+        case .memory:
+            "Memory"
+        case .gpu:
+            "GPU"
+        case .power:
+            "Power"
+        }
+    }
+
+    private func sideTopProcessSection(isCompact: Bool) -> some View {
+        let topProcess = ProcessListParser.filterAndSort(
+            viewModel.processes,
+            sortBy: viewModel.processSortKey,
+            filter: "",
+            limit: 1
+        ).first
+
+        return dashboardSection(padding: isCompact ? 10 : 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "list.bullet.rectangle.portrait")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+
+                    Text("Top Process")
+                        .font(.system(size: isCompact ? 11.5 : 12.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(palette.foreground)
+                        .lineLimit(1)
+
+                    Spacer(minLength: 4)
+
+                    sideProcessSortControl
+                }
+
+                if let topProcess {
+                    let formattedCPU = String(format: "%.1f%%", locale: Self.posixLocale, topProcess.cpuPercent)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                                .fill(palette.isMonochrome ? Color.white.opacity(0.85) : palette.accent)
+                                .frame(width: 2.5, height: 12)
+
+                            Text(topProcess.name)
+                                .font(.system(size: isCompact ? 12 : 13, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(palette.foreground)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+
+                        HStack(spacing: 6) {
+                            Text("CPU \(formattedCPU)")
+                                .foregroundStyle(
+                                    viewModel.processSortKey == .cpu
+                                        ? palette.foreground
+                                        : palette.secondaryForeground
+                                )
+                                .fontWeight(viewModel.processSortKey == .cpu ? .semibold : .regular)
+
+                            Text("·")
+                                .foregroundStyle(palette.tertiaryForeground)
+
+                            Text(topProcess.formattedMemory)
+                                .foregroundStyle(
+                                    viewModel.processSortKey == .memory
+                                        ? palette.foreground
+                                        : palette.secondaryForeground
+                                )
+                                .fontWeight(viewModel.processSortKey == .memory ? .semibold : .regular)
+
+                            Text("·")
+                                .foregroundStyle(palette.tertiaryForeground)
+
+                            Text("\(topProcess.instanceCount)×")
+                                .foregroundStyle(palette.tertiaryForeground)
+                                .accessibilityLabel("\(topProcess.instanceCount) instances")
+
+                            Spacer(minLength: 0)
+                        }
+                        .font(.system(size: 11, design: .monospaced))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    }
+                } else {
+                    Text("Sampling processes…")
+                        .font(.system(size: 11, weight: .regular, design: .rounded))
+                        .foregroundStyle(palette.secondaryForeground)
+                }
             }
         }
+    }
+
+    private var sideProcessSortControl: some View {
+        let backdropOpacity = surfaceBackdropOpacity
+        return HStack(spacing: 2) {
+            ForEach(ProcessSortKey.allCases) { key in
+                sideProcessSortButton(for: key)
+            }
+        }
+        .padding(2)
+        .background(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .fill(Color.white.opacity(0.06 * backdropOpacity))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.13 * backdropOpacity), lineWidth: 1.0)
+        )
+    }
+
+    private func sideProcessSortButton(for key: ProcessSortKey) -> some View {
+        let isSelected = viewModel.processSortKey == key
+        let shortLabel = key == .cpu ? "CPU" : "Mem"
+        let textColor: Color = isSelected ? Color.black.opacity(0.92) : palette.secondaryForeground
+        let fillColor: Color = isSelected ? Color.white.opacity(0.90) : Color.clear
+
+        return Button {
+            viewModel.processSortKey = key
+        } label: {
+            Text(shortLabel)
+                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(textColor)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 3)
+                .background(
+                    RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                        .fill(fillColor)
+                )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - CPU Hero Section
@@ -410,7 +726,8 @@ struct MonitorDashboardView: View {
                         palette: palette,
                         topLabel: "100%",
                         midLabel: "50%",
-                        bottomLabel: "0%"
+                        bottomLabel: "0%",
+                        surfaceBackdropOpacity: surfaceBackdropOpacity
                     )
                     .frame(height: 112)
                 }
@@ -667,7 +984,8 @@ struct MonitorDashboardView: View {
                         palette: palette,
                         topLabel: chartTopLabel,
                         midLabel: chartMidLabel,
-                        bottomLabel: chartBottomLabel
+                        bottomLabel: chartBottomLabel,
+                        surfaceBackdropOpacity: surfaceBackdropOpacity
                     )
                     .frame(height: 68)
                 }
@@ -1026,19 +1344,21 @@ struct MonitorDashboardView: View {
     // MARK: - Shared Section Chrome
 
     private func dashboardSection<Content: View>(
+        padding: CGFloat = 12,
         @ViewBuilder content: () -> Content
     ) -> some View {
         content()
-            .padding(12)
+            .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.white.opacity(0.05))
+                    .fill(Color.white.opacity(0.05 * surfaceBackdropOpacity))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
-                        palette.isMonochrome ? Color.white.opacity(0.14) : palette.border,
+                        (palette.isMonochrome ? Color.white.opacity(0.14) : palette.border)
+                            .opacity(surfaceBackdropOpacity),
                         lineWidth: 1.0
                     )
             )
@@ -1172,6 +1492,7 @@ private struct DashboardChartView: View {
     let midLabel: String
     let bottomLabel: String
     var capacity: Int = 60
+    var surfaceBackdropOpacity: Double = 1.0
 
     private var sanitizedValues: [Double] {
         values.map { raw in
@@ -1267,11 +1588,11 @@ private struct DashboardChartView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.black.opacity(0.16))
+                    .fill(Color.black.opacity(0.16 * surfaceBackdropOpacity))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.75)
+                    .strokeBorder(Color.white.opacity(0.08 * surfaceBackdropOpacity), lineWidth: 0.75)
             )
 
             // Crisp right-aligned monospaced scale labels (100% / 50% / 0%)

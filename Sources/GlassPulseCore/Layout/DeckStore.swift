@@ -152,6 +152,21 @@ public final class DeckStore: Sendable {
         }
     }
 
+    /// Updates the Deck's Monitor display mode (`.full` or `.side`) and persists atomically.
+    public func setMonitorMode(_ mode: MonitorDisplayMode) {
+        mutateAndPersist { deck in
+            deck.appearance.monitorMode = mode
+        }
+    }
+
+    /// Updates the Deck's App Window Opacity (clamped to `0.0...1.0`) and persists atomically.
+    public func setWindowOpacity(_ opacity: Double) {
+        let clamped = AppearanceSettings.clampOpacity(opacity)
+        mutateAndPersist { deck in
+            deck.appearance.windowOpacity = clamped
+        }
+    }
+
     /// Resizes a single Card to `size.clamped()`, optionally clamping its ScreenPoint
     /// inside `bounds` so the resized Card never overflows the display's visible frame,
     /// and persists atomically.
