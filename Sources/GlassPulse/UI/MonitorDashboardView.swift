@@ -448,42 +448,50 @@ struct MonitorDashboardView: View {
     private func sideMonitorContent(width: CGFloat) -> some View {
         let isCompact = width < 320
         let horizontalPadding: CGFloat = isCompact ? 10 : 14
+        let verticalPadding: CGFloat = 12
         let stackSpacing: CGFloat = isCompact ? 8 : 10
 
-        return ScrollView(.vertical) {
+        return GeometryReader { sideProxy in
+            let usableHeight = max(sideProxy.size.height - verticalPadding * 2 - stackSpacing * 4, 220)
+            let rowHeight = usableHeight / 5.0
+
             VStack(alignment: .leading, spacing: stackSpacing) {
                 ForEach(MetricKind.allCases) { metric in
-                    sideMetricRow(for: metric, isCompact: isCompact)
+                    sideMetricRow(for: metric, isCompact: isCompact, rowHeight: rowHeight)
                 }
 
-                sideTopProcessSection(isCompact: isCompact)
+                sideTopProcessSection(isCompact: isCompact, rowHeight: rowHeight)
             }
             .padding(.horizontal, horizontalPadding)
-            .padding(.vertical, 12)
+            .padding(.vertical, verticalPadding)
+            .frame(width: sideProxy.size.width, height: sideProxy.size.height, alignment: .topLeading)
         }
     }
 
-    private func sideMetricRow(for metric: MetricKind, isCompact: Bool) -> some View {
+    private func sideMetricRow(for metric: MetricKind, isCompact: Bool, rowHeight: CGFloat) -> some View {
         let readout = sideMetricReadout(for: metric)
-        let baseFontSize: CGFloat = isCompact ? 26 : 32
+        let heightDrivenBase = min(max(rowHeight * 0.42, isCompact ? 22 : 26), 64)
         let scale = CGFloat(AppearanceSettings.clampScale(appearance.numberScale))
-        let resolvedFontSize = min(max(baseFontSize * scale, 18), 54)
+        let maxFontForRow = max(20, rowHeight - (isCompact ? 20 : 26))
+        let resolvedFontSize = min(max(heightDrivenBase * scale, 18), min(84, maxFontForRow))
+        let labelFontSize = min(max(rowHeight * 0.14, isCompact ? 12 : 13), 18)
+        let iconFontSize = min(max(rowHeight * 0.13, isCompact ? 11.5 : 12.5), 17)
         let valueColor: Color = if readout.isDimmed {
             palette.secondaryForeground
         } else {
             palette.isMonochrome ? palette.foreground : palette.accent
         }
 
-        return dashboardSection(padding: isCompact ? 10 : 12) {
+        return dashboardSection(padding: isCompact ? 10 : 14, fillHeight: true) {
             HStack(alignment: .center, spacing: 8) {
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     Image(systemName: metric.symbolName)
-                        .font(.system(size: isCompact ? 11.5 : 13, weight: .semibold))
+                        .font(.system(size: iconFontSize, weight: .semibold))
                         .foregroundStyle(palette.accent)
-                        .frame(width: 16, alignment: .center)
+                        .frame(width: 18, alignment: .center)
 
                     Text(Self.sideMetricTitle(for: metric))
-                        .font(.system(size: isCompact ? 12.5 : 13.5, weight: .semibold, design: .rounded))
+                        .font(.system(size: labelFontSize, weight: .semibold, design: .rounded))
                         .foregroundStyle(palette.secondaryForeground)
                         .lineLimit(1)
                 }
@@ -495,10 +503,10 @@ struct MonitorDashboardView: View {
                     .monospacedDigit()
                     .foregroundStyle(valueColor)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.55)
                     .contentTransition(.numericText())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
     }
 
@@ -538,24 +546,26 @@ struct MonitorDashboardView: View {
         }
     }
 
-    private func sideTopProcessSection(isCompact: Bool) -> some View {
+    private func sideTopProcessSection(isCompact: Bool, rowHeight: CGFloat) -> some View {
         let topProcess = ProcessListParser.filterAndSort(
             viewModel.processes,
             sortBy: viewModel.processSortKey,
             filter: "",
             limit: 1
         ).first
+        let processNameSize = min(max(rowHeight * 0.145, isCompact ? 12 : 13), 18)
+        let statsSize = min(max(rowHeight * 0.115, 11), 14)
 
-        return dashboardSection(padding: isCompact ? 10 : 12) {
+        return dashboardSection(padding: isCompact ? 10 : 14, fillHeight: true) {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "list.bullet.rectangle.portrait")
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(palette.accent)
 
                     Text("Top Process")
                         .font(.system(size: isCompact ? 11.5 : 12.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(palette.foreground)
+                        .foregroundStyle(palette.secondaryForeground)
                         .lineLimit(1)
 
                     Spacer(minLength: 4)
@@ -563,17 +573,19 @@ struct MonitorDashboardView: View {
                     sideProcessSortControl
                 }
 
+                Spacer(minLength: 0)
+
                 if let topProcess {
                     let formattedCPU = String(format: "%.1f%%", locale: Self.posixLocale, topProcess.cpuPercent)
 
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack(spacing: 6) {
                             RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                                 .fill(palette.isMonochrome ? Color.white.opacity(0.85) : palette.accent)
-                                .frame(width: 2.5, height: 12)
+                                .frame(width: 2.5, height: max(12, processNameSize * 0.9))
 
                             Text(topProcess.name)
-                                .font(.system(size: isCompact ? 12 : 13, weight: .semibold, design: .monospaced))
+                                .font(.system(size: processNameSize, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(palette.foreground)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -608,7 +620,7 @@ struct MonitorDashboardView: View {
 
                             Spacer(minLength: 0)
                         }
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: statsSize, design: .monospaced))
                         .monospacedDigit()
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -618,7 +630,10 @@ struct MonitorDashboardView: View {
                         .font(.system(size: 11, weight: .regular, design: .rounded))
                         .foregroundStyle(palette.secondaryForeground)
                 }
+
+                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         }
     }
 
@@ -1338,11 +1353,12 @@ struct MonitorDashboardView: View {
 
     private func dashboardSection<Content: View>(
         padding: CGFloat = 12,
+        fillHeight: Bool = false,
         @ViewBuilder content: () -> Content
     ) -> some View {
         content()
             .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color.white.opacity(0.05 * surfaceBackdropOpacity))
