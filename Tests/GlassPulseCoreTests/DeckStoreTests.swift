@@ -665,4 +665,84 @@ struct DeckStoreTests {
         #expect(store.deck.cards[.cpu]?.size == .large)
         #expect(store.deck.spots.map(\.id) == [spotID])
     }
+
+    @Test("DeckStore sets and persists MonitorDisplayMode and clamped App Window Opacity atomically")
+    func monitorModeAndWindowOpacityPersistence() {
+        let (dir, fileURL) = Self.makeTempStorageURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = DeckStore(storageURL: fileURL)
+        #expect(store.deck.appearance.monitorMode == .full)
+        #expect(store.deck.appearance.windowOpacity == 1.0)
+
+        store.setMonitorMode(.side)
+        store.setWindowOpacity(0.35)
+
+        #expect(store.deck.appearance.monitorMode == .side)
+        #expect(store.deck.appearance.windowOpacity == 0.35)
+
+        let reloaded = DeckStore(storageURL: fileURL)
+        #expect(reloaded.deck.appearance.monitorMode == .side)
+        #expect(reloaded.deck.appearance.windowOpacity == 0.35)
+
+        // Clamping & non-finite guards on setWindowOpacity
+        store.setWindowOpacity(-0.5)
+        #expect(store.deck.appearance.windowOpacity == 0.0)
+        store.setWindowOpacity(3.0)
+        #expect(store.deck.appearance.windowOpacity == 1.0)
+        store.setWindowOpacity(.nan)
+        #expect(store.deck.appearance.windowOpacity == 1.0)
+        store.setWindowOpacity(.infinity)
+        #expect(store.deck.appearance.windowOpacity == 1.0)
+
+        // Switching back to full mode persists cleanly
+        store.setMonitorMode(.full)
+        store.setWindowOpacity(0.70)
+        let reloadedAgain = DeckStore(storageURL: fileURL)
+        #expect(reloadedAgain.deck.appearance.monitorMode == .full)
+        #expect(reloadedAgain.deck.appearance.windowOpacity == 0.70)
+    }
+
+    @Test("DeckStore migrates an existing v3 deck.json file cleanly with v4 MonitorMode and WindowOpacity defaults")
+    func loadsLegacyV3DeckFileFromDisk() throws {
+        let (dir, fileURL) = Self.makeTempStorageURL()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let v3JSON = """
+        {
+          "appearance" : {
+            "backgroundOpacity" : 0.4,
+            "colorTheme" : "frost",
+            "gaugeScale" : 0.9,
+            "gaugeStyle" : "segmented",
+            "numberScale" : 1.25,
+            "showGraphs" : true,
+            "showSecondaryStats" : false
+          },
+          "cards" : [
+            "cpu",
+            {
+              "isVisible" : true,
+              "metric" : "cpu",
+              "point" : { "displayID" : "main", "x" : 40, "y" : 30 },
+              "size" : { "height" : 148, "width" : 248 }
+            }
+          ],
+          "floatOnTop" : true,
+          "spots" : []
+        }
+        """
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(v3JSON.utf8).write(to: fileURL)
+
+        let store = DeckStore(storageURL: fileURL)
+        #expect(store.deck.appearance.colorTheme == .frost)
+        #expect(store.deck.appearance.gaugeStyle == .segmented)
+        #expect(store.deck.appearance.backgroundOpacity == 0.4)
+        #expect(store.deck.appearance.numberScale == 1.25)
+        #expect(store.deck.appearance.gaugeScale == 0.9)
+        #expect(store.deck.appearance.monitorMode == .full)
+        #expect(store.deck.appearance.windowOpacity == 1.0)
+        #expect(store.deck.floatOnTop == true)
+    }
 }

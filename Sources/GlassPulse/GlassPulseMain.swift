@@ -95,7 +95,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Installs the standard macOS application menu bar so key equivalents (`⌘1`, `⌘2`, `⌘,`,
-    /// `⌘⇧A`, `⌘W`, `⌘Q`, and text editing shortcuts in the process search field) work natively.
+    /// `⌘⇧M`, `⌘⇧A`, `⌘W`, `⌘Q`, and text editing shortcuts in the process search field) work natively.
     private func installMainMenu() {
         let mainMenu = NSMenu(title: "MainMenu")
 
@@ -131,6 +131,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(settingsTabItem)
 
         appMenu.addItem(.separator())
+
+        let sideModeItem = NSMenuItem(
+            title: "Toggle Side Mode",
+            action: #selector(toggleSideMode(_:)),
+            keyEquivalent: "m"
+        )
+        sideModeItem.keyEquivalentModifierMask = [.command, .shift]
+        sideModeItem.target = self
+        appMenu.addItem(sideModeItem)
 
         let arrangeItem = NSMenuItem(
             title: "Toggle Arrange Mode",
@@ -186,6 +195,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc
     private func openSettings(_ sender: Any?) {
         controller?.openMainWindow(tab: .settings, closePopover: true)
+    }
+
+    @objc
+    private func toggleSideMode(_ sender: Any?) {
+        controller?.toggleMonitorMode()
     }
 
     @objc

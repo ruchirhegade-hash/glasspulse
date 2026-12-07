@@ -239,13 +239,33 @@ public enum GaugeStyle: String, CaseIterable, Identifiable, Codable, Hashable, S
     }
 }
 
+/// The selectable display mode for the Monitor tab in the GlassPulse application window.
+public enum MonitorDisplayMode: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
+    /// Full Monitor dashboard with Gauges, 60-sample charts, breakdowns, and the 30-row Process List (default).
+    case full
+    /// Compact Side Mode displaying only live percentages and the single #1 highest-using process.
+    case side
+
+    public var id: String { rawValue }
+
+    /// Human-readable label for Monitor chrome and Settings controls.
+    public var displayName: String {
+        switch self {
+        case .full:
+            return "Full"
+        case .side:
+            return "Side"
+        }
+    }
+}
+
 /// The Deck visual configuration controlling Color Theme (defaulting to pure monochrome
 /// with zero glow), Gauge Style, Background Opacity, Number Scale, Gauge Scale, sparkline
-/// graph visibility, and secondary detail stat visibility.
+/// graph visibility, secondary detail stat visibility, Monitor display mode, and App Window Opacity.
 public struct AppearanceSettings: Codable, Hashable, Sendable {
     public static let backgroundOpacityRange: ClosedRange<Double> = 0.0...1.0
     public static let scaleRange: ClosedRange<Double> = 0.65...1.60
-    /// Background Opacity at or below this threshold fully hides the frosted-glass backdrop.
+    /// Opacity at or below this threshold fully hides the frosted-glass backdrop.
     public static let backdropHideThreshold: Double = 0.02
 
     public var colorTheme: CardColorTheme
@@ -255,10 +275,12 @@ public struct AppearanceSettings: Codable, Hashable, Sendable {
     public var backgroundOpacity: Double
     public var numberScale: Double
     public var gaugeScale: Double
+    public var monitorMode: MonitorDisplayMode
+    public var windowOpacity: Double
 
     public static let `default` = AppearanceSettings()
 
-    /// Clamps Background Opacity to `0.0...1.0`, falling back to `1.0` for non-finite values.
+    /// Clamps opacity values to `0.0...1.0`, falling back to `1.0` for non-finite values.
     public static func clampOpacity(_ value: Double) -> Double {
         guard value.isFinite else { return 1.0 }
         let clamped = min(backgroundOpacityRange.upperBound, max(backgroundOpacityRange.lowerBound, value))
@@ -272,7 +294,7 @@ public struct AppearanceSettings: Codable, Hashable, Sendable {
     }
 
     /// Returns a canonicalized copy with normalized Color Theme and clamped
-    /// Background Opacity, Number Scale, and Gauge Scale.
+    /// Background Opacity, Number Scale, Gauge Scale, and App Window Opacity.
     public func normalized() -> AppearanceSettings {
         AppearanceSettings(
             colorTheme: colorTheme,
@@ -281,7 +303,9 @@ public struct AppearanceSettings: Codable, Hashable, Sendable {
             gaugeStyle: gaugeStyle,
             backgroundOpacity: backgroundOpacity,
             numberScale: numberScale,
-            gaugeScale: gaugeScale
+            gaugeScale: gaugeScale,
+            monitorMode: monitorMode,
+            windowOpacity: windowOpacity
         )
     }
 
@@ -292,7 +316,9 @@ public struct AppearanceSettings: Codable, Hashable, Sendable {
         gaugeStyle: GaugeStyle = .ring,
         backgroundOpacity: Double = 1.0,
         numberScale: Double = 1.0,
-        gaugeScale: Double = 1.0
+        gaugeScale: Double = 1.0,
+        monitorMode: MonitorDisplayMode = .full,
+        windowOpacity: Double = 1.0
     ) {
         self.colorTheme = colorTheme.normalized()
         self.showGraphs = showGraphs
@@ -301,6 +327,8 @@ public struct AppearanceSettings: Codable, Hashable, Sendable {
         self.backgroundOpacity = Self.clampOpacity(backgroundOpacity)
         self.numberScale = Self.clampScale(numberScale)
         self.gaugeScale = Self.clampScale(gaugeScale)
+        self.monitorMode = monitorMode
+        self.windowOpacity = Self.clampOpacity(windowOpacity)
     }
 
     public init(from decoder: Decoder) throws {
@@ -313,6 +341,9 @@ public struct AppearanceSettings: Codable, Hashable, Sendable {
         let backgroundOpacity = try container.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 1.0
         let numberScale = try container.decodeIfPresent(Double.self, forKey: .numberScale) ?? 1.0
         let gaugeScale = try container.decodeIfPresent(Double.self, forKey: .gaugeScale) ?? 1.0
+        let rawMonitorMode = try container.decodeIfPresent(String.self, forKey: .monitorMode)
+        let monitorMode = rawMonitorMode.flatMap(MonitorDisplayMode.init(rawValue:)) ?? .full
+        let windowOpacity = try container.decodeIfPresent(Double.self, forKey: .windowOpacity) ?? 1.0
 
         self.init(
             colorTheme: decodedTheme,
@@ -321,7 +352,9 @@ public struct AppearanceSettings: Codable, Hashable, Sendable {
             gaugeStyle: gaugeStyle,
             backgroundOpacity: backgroundOpacity,
             numberScale: numberScale,
-            gaugeScale: gaugeScale
+            gaugeScale: gaugeScale,
+            monitorMode: monitorMode,
+            windowOpacity: windowOpacity
         )
     }
 
@@ -333,5 +366,7 @@ public struct AppearanceSettings: Codable, Hashable, Sendable {
         case backgroundOpacity
         case numberScale
         case gaugeScale
+        case monitorMode
+        case windowOpacity
     }
 }

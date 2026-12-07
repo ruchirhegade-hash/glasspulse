@@ -215,4 +215,104 @@ struct AppearanceTests {
         #expect(decodedOutOfRange.numberScale == 0.65)
         #expect(decodedOutOfRange.gaugeScale == 1.60)
     }
+
+    @Test("MonitorDisplayMode exposes Full and Side modes with stable IDs and Codable round-trip")
+    func monitorDisplayModeCasesAndCodable() throws {
+        #expect(MonitorDisplayMode.allCases == [.full, .side])
+        #expect(MonitorDisplayMode.full.displayName == "Full")
+        #expect(MonitorDisplayMode.side.displayName == "Side")
+        #expect(Set(MonitorDisplayMode.allCases.map(\.id)).count == 2)
+
+        for mode in MonitorDisplayMode.allCases {
+            #expect(mode.id == mode.rawValue)
+            let data = try JSONEncoder().encode(mode)
+            let decoded = try JSONDecoder().decode(MonitorDisplayMode.self, from: data)
+            #expect(decoded == mode)
+        }
+    }
+
+    @Test("AppearanceSettings v4 clamps windowOpacity, normalizes fields, round-trips JSON, and migrates v3 payloads cleanly")
+    func appearanceV4MonitorModeWindowOpacityAndV3Migration() throws {
+        let defaults = AppearanceSettings.default
+        #expect(defaults.monitorMode == .full)
+        #expect(defaults.windowOpacity == 1.0)
+
+        // Clamping & non-finite handling in init
+        let clampedLow = AppearanceSettings(monitorMode: .side, windowOpacity: -0.3)
+        #expect(clampedLow.monitorMode == .side)
+        #expect(clampedLow.windowOpacity == 0.0)
+
+        let clampedNegZero = AppearanceSettings(windowOpacity: -0.0)
+        #expect(clampedNegZero.windowOpacity == 0.0)
+        #expect(clampedNegZero.windowOpacity.sign == .plus)
+
+        let clampedHigh = AppearanceSettings(windowOpacity: 2.4)
+        #expect(clampedHigh.windowOpacity == 1.0)
+
+        let nonFiniteNaN = AppearanceSettings(windowOpacity: .nan)
+        #expect(nonFiniteNaN.windowOpacity == 1.0)
+
+        let nonFiniteInf = AppearanceSettings(windowOpacity: .infinity)
+        #expect(nonFiniteInf.windowOpacity == 1.0)
+
+        let nonFiniteNegInf = AppearanceSettings(windowOpacity: -.infinity)
+        #expect(nonFiniteNegInf.windowOpacity == 1.0)
+
+        // normalized() clamps mutated windowOpacity and preserves monitorMode
+        var mutated = AppearanceSettings.default
+        mutated.monitorMode = .side
+        mutated.windowOpacity = -0.8
+        let normalized = mutated.normalized()
+        #expect(normalized.monitorMode == .side)
+        #expect(normalized.windowOpacity == 0.0)
+
+        mutated.windowOpacity = .nan
+        #expect(mutated.normalized().windowOpacity == 1.0)
+
+        // JSON round-trip across both MonitorDisplayMode values
+        for mode in MonitorDisplayMode.allCases {
+            let settings = AppearanceSettings(
+                colorTheme: .frost,
+                showGraphs: false,
+                showSecondaryStats: true,
+                gaugeStyle: .bar,
+                backgroundOpacity: 0.45,
+                numberScale: 1.20,
+                gaugeScale: 0.90,
+                monitorMode: mode,
+                windowOpacity: 0.35
+            )
+            let data = try JSONEncoder().encode(settings)
+            let decoded = try JSONDecoder().decode(AppearanceSettings.self, from: data)
+            #expect(decoded == settings)
+        }
+
+        // Legacy v3 Appearance JSON (missing monitorMode and windowOpacity) migrates cleanly
+        let v3JSON = Data(
+            #"{"colorTheme": "sage", "showGraphs": false, "showSecondaryStats": true, "gaugeStyle": "arc", "backgroundOpacity": 0.5, "numberScale": 1.15, "gaugeScale": 0.9}"#.utf8
+        )
+        let migrated = try JSONDecoder().decode(AppearanceSettings.self, from: v3JSON)
+        #expect(migrated.colorTheme == .sage)
+        #expect(migrated.showGraphs == false)
+        #expect(migrated.showSecondaryStats == true)
+        #expect(migrated.gaugeStyle == .arc)
+        #expect(migrated.backgroundOpacity == 0.5)
+        #expect(migrated.numberScale == 1.15)
+        #expect(migrated.gaugeScale == 0.9)
+        #expect(migrated.monitorMode == .full)
+        #expect(migrated.windowOpacity == 1.0)
+
+        // Unknown monitorMode & out-of-range windowOpacity fall back / clamp safely
+        let invalidV4JSON = Data(
+            #"{"monitorMode": "floating-hud", "windowOpacity": -0.25}"#.utf8
+        )
+        let decodedInvalid = try JSONDecoder().decode(AppearanceSettings.self, from: invalidV4JSON)
+        #expect(decodedInvalid.monitorMode == .full)
+        #expect(decodedInvalid.windowOpacity == 0.0)
+
+        let overOneJSON = Data(#"{"monitorMode": "side", "windowOpacity": 4.2}"#.utf8)
+        let decodedOverOne = try JSONDecoder().decode(AppearanceSettings.self, from: overOneJSON)
+        #expect(decodedOverOne.monitorMode == .side)
+        #expect(decodedOverOne.windowOpacity == 1.0)
+    }
 }

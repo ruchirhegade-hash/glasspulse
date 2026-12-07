@@ -8,13 +8,15 @@ import SwiftUI
 @MainActor
 final class MainWindowController: NSObject, NSWindowDelegate {
     private static let defaultSize = NSSize(width: 560, height: 840)
-    private static let minimumSize = NSSize(width: 420, height: 540)
+    private static let minimumSize = NSSize(width: 260, height: 380)
 
     /// Invoked whenever the window becomes visible or hidden/minimized.
     var onVisibilityChanged: ((Bool) -> Void)?
 
     private let viewModel: MainWindowViewModel
     private var window: NSWindow?
+    private var visualEffectView: NSVisualEffectView?
+    private var currentWindowOpacity: Double
     private var hasCenteredWindow = false
 
     /// Whether the main application window is currently open and unminimized on screen.
@@ -40,6 +42,9 @@ final class MainWindowController: NSObject, NSWindowDelegate {
             processes: initialProcesses,
             onToggleAllDesktopCards: onToggleAllDesktopCards
         )
+        self.currentWindowOpacity = AppearanceSettings.clampOpacity(
+            initialSnapshot.deck.appearance.windowOpacity
+        )
         super.init()
     }
 
@@ -48,6 +53,7 @@ final class MainWindowController: NSObject, NSWindowDelegate {
     func open(tab: MainWindowTab = .monitor) {
         viewModel.selectedTab = tab
         let targetWindow = ensureWindow()
+        applyWindowOpacity(viewModel.snapshot.deck.appearance.windowOpacity)
 
         if !hasCenteredWindow {
             targetWindow.center()
@@ -63,6 +69,26 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         onVisibilityChanged?(true)
     }
 
+    /// Applies decoupled App Window Opacity to the frosted-glass vibrancy backdrop and
+    /// window drop shadow without dimming SwiftUI foreground typography.
+    func applyWindowOpacity(_ opacity: Double) {
+        let resolvedOpacity = AppearanceSettings.clampOpacity(opacity)
+        currentWindowOpacity = resolvedOpacity
+
+        if let visualEffectView {
+            visualEffectView.alphaValue = CGFloat(resolvedOpacity)
+            visualEffectView.isHidden = resolvedOpacity <= AppearanceSettings.backdropHideThreshold
+        }
+
+        if let window {
+            let shouldShowShadow = resolvedOpacity > 0.08
+            if window.hasShadow != shouldShowShadow {
+                window.hasShadow = shouldShowShadow
+                window.invalidateShadow()
+            }
+        }
+    }
+
     /// Updates live telemetry, Deck settings, rolling 60-sample history, and load average in place
     /// without rebuilding the SwiftUI view hierarchy.
     func update(
@@ -70,8 +96,12 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         historyByMetric: [MetricKind: [Double]],
         loadAverage: LoadAverage
     ) {
+        let resolvedOpacity = AppearanceSettings.clampOpacity(snapshot.deck.appearance.windowOpacity)
         if viewModel.settingsViewModel.snapshot != snapshot {
             viewModel.settingsViewModel.snapshot = snapshot
+        }
+        if abs(currentWindowOpacity - resolvedOpacity) >= 0.0005 {
+            applyWindowOpacity(resolvedOpacity)
         }
         if viewModel.historyByMetric != historyByMetric {
             viewModel.historyByMetric = historyByMetric
@@ -135,27 +165,35 @@ final class MainWindowController: NSObject, NSWindowDelegate {
         created.appearance = NSAppearance(named: .darkAqua)
         created.delegate = self
 
-        let backdrop = NSVisualEffectView(frame: NSRect(origin: .zero, size: Self.defaultSize))
+        let container = NSView(frame: NSRect(origin: .zero, size: Self.defaultSize))
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor.clear.cgColor
+
+        let backdrop = NSVisualEffectView(frame: container.bounds)
         backdrop.material = .hudWindow
         backdrop.blendingMode = .behindWindow
-        backdrop.state = .followsWindowActiveState
+        backdrop.state = .active
         backdrop.autoresizingMask = [.width, .height]
 
         let hostingView = NSHostingView(rootView: MonitorDashboardView(viewModel: viewModel))
+        hostingView.sizingOptions = []
         hostingView.translatesAutoresizingMaskIntoConstraints = false
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
 
-        backdrop.addSubview(hostingView)
+        container.addSubview(backdrop)
+        container.addSubview(hostingView)
         NSLayoutConstraint.activate([
-            hostingView.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor),
-            hostingView.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
-            hostingView.topAnchor.constraint(equalTo: backdrop.topAnchor),
-            hostingView.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor),
+            hostingView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            hostingView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            hostingView.topAnchor.constraint(equalTo: container.topAnchor),
+            hostingView.bottomAnchor.constraint(equalTo: container.bottomAnchor),
         ])
 
-        created.contentView = backdrop
+        created.contentView = container
+        self.visualEffectView = backdrop
         self.window = created
+        applyWindowOpacity(currentWindowOpacity)
         return created
     }
 }
