@@ -8,6 +8,7 @@ import SwiftUI
 /// Open Settings…, Reset Layout, and Quit.
 struct MenuBarPopoverView: View {
     let controller: GlassPulseController
+    let onOpenMonitor: () -> Void
     let onOpenSettings: () -> Void
     let onQuit: () -> Void
 
@@ -22,11 +23,11 @@ struct MenuBarPopoverView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
             headerSection
+            windowLaunchBar
             liveReadoutStrip
             modeControlsSection
             cardsSection
             spotsSection
-            openSettingsButton
             Divider()
                 .opacity(0.32)
             footerSection
@@ -544,48 +545,89 @@ struct MenuBarPopoverView: View {
         )
     }
 
-    // MARK: - Open Settings Window
+    // MARK: - Open GlassPulse & Settings Actions
 
-    private var openSettingsButton: some View {
-        Button {
-            onOpenSettings()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(accentInk)
+    private var windowLaunchBar: some View {
+        HStack(spacing: 6) {
+            Button {
+                onOpenMonitor()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "waveform.path.ecg")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(accentInk)
 
-                Text("Open Settings…")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.primary)
+                    Text("Open GlassPulse")
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
 
-                Spacer()
+                    Spacer(minLength: 2)
 
-                Text("⌘,")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                            .fill(Color.primary.opacity(0.07))
-                    )
+                    Text("⌘1")
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                .fill(Color.primary.opacity(0.07))
+                        )
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.primary.opacity(0.08))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6)
+                )
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7.5)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.5)
-            )
+            .buttonStyle(.plain)
+            .keyboardShortcut("1", modifiers: [.command])
+            .help("Open the GlassPulse Monitor window")
+
+            Button {
+                onOpenSettings()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(accentInk)
+
+                    Text("Settings…")
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+
+                    Text("⌘,")
+                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 4.5, style: .continuous)
+                                .fill(Color.primary.opacity(0.07))
+                        )
+                }
+                .padding(.horizontal, 9)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.primary.opacity(0.06))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.5)
+                )
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(",", modifiers: [.command])
+            .help("Open GlassPulse Settings")
         }
-        .buttonStyle(.plain)
-        .keyboardShortcut(",", modifiers: [.command])
-        .help("Open the full GlassPulse Settings Window")
     }
 
     // MARK: - Footer

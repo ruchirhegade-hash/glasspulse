@@ -71,9 +71,13 @@ final class MenuBarController: NSObject, NSPopoverDelegate {
 
         let rootView = MenuBarPopoverView(
             controller: controller,
+            onOpenMonitor: { [weak self] in
+                self?.popover.performClose(nil)
+                self?.controller.openMainWindow(tab: .monitor, closePopover: false)
+            },
             onOpenSettings: { [weak self] in
                 self?.popover.performClose(nil)
-                self?.controller.openSettingsWindow(closePopover: false)
+                self?.controller.openMainWindow(tab: .settings, closePopover: false)
             },
             onQuit: { [weak self] in
                 self?.popover.performClose(nil)

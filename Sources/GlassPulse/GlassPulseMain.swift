@@ -10,7 +10,7 @@ struct GlassPulseMain {
             }
 
             let application = NSApplication.shared
-            application.setActivationPolicy(.accessory)
+            application.setActivationPolicy(.regular)
 
             let delegate = AppDelegate()
             application.delegate = delegate
@@ -19,14 +19,15 @@ struct GlassPulseMain {
     }
 
     /// Prevents duplicate Menu Bar icons and desktop Cards if a second GlassPulse instance
-    /// is launched (for example, when bootstrapping the LaunchAgent Supervisor while already running).
+    /// is launched, activating the already-running instance so the user sees its window.
     @MainActor
     private static func hasAnotherRunningInstance() -> Bool {
         let currentPID = ProcessInfo.processInfo.processIdentifier
 
         if let bundleID = Bundle.main.bundleIdentifier, !bundleID.isEmpty {
             let matchingBundle = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-            if matchingBundle.contains(where: { $0.processIdentifier != currentPID && !$0.isTerminated }) {
+            if let existing = matchingBundle.first(where: { $0.processIdentifier != currentPID && !$0.isTerminated }) {
+                existing.activate()
                 return true
             }
         }
@@ -42,7 +43,7 @@ struct GlassPulseMain {
             return false
         }
 
-        return NSWorkspace.shared.runningApplications.contains { app in
+        if let existing = NSWorkspace.shared.runningApplications.first(where: { app in
             guard app.processIdentifier != currentPID, !app.isTerminated else {
                 return false
             }
@@ -50,7 +51,12 @@ struct GlassPulseMain {
                 return false
             }
             return otherExecutableURL == currentExecutableURL
+        }) {
+            existing.activate()
+            return true
         }
+
+        return false
     }
 }
 
@@ -60,7 +66,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarController: MenuBarController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.setActivationPolicy(.regular)
 
         let controller = GlassPulseController()
         let menuBarController = MenuBarController(controller: controller)
@@ -69,6 +75,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
         installMainMenu()
         controller.start()
+
+        let launchInBackground = CommandLine.arguments.contains("--background")
+        if !launchInBackground {
+            controller.openMainWindow(tab: .monitor, closePopover: false)
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        controller?.openMainWindow(tab: .monitor, closePopover: true)
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -78,21 +94,41 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
         controller = nil
     }
 
-    /// Installs a minimal standard application menu so key equivalents such as `⌘,`, `⌘⇧A`,
-    /// `⌘W`, and `⌘Q` work reliably whenever the Menu Bar popover or Settings Window is active.
+    /// Installs the standard macOS application menu bar so key equivalents (`⌘1`, `⌘2`, `⌘,`,
+    /// `⌘⇧A`, `⌘W`, `⌘Q`, and text editing shortcuts in the process search field) work natively.
     private func installMainMenu() {
         let mainMenu = NSMenu(title: "MainMenu")
+
+        // App Menu (GlassPulse)
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu(title: "GlassPulse")
 
-        let settingsItem = NSMenuItem(
+        let openMonitorItem = NSMenuItem(
+            title: "Open Monitor",
+            action: #selector(openMonitor(_:)),
+            keyEquivalent: "1"
+        )
+        openMonitorItem.keyEquivalentModifierMask = [.command]
+        openMonitorItem.target = self
+        appMenu.addItem(openMonitorItem)
+
+        let settingsCommaItem = NSMenuItem(
             title: "Settings…",
             action: #selector(openSettings(_:)),
             keyEquivalent: ","
         )
-        settingsItem.keyEquivalentModifierMask = [.command]
-        settingsItem.target = self
-        appMenu.addItem(settingsItem)
+        settingsCommaItem.keyEquivalentModifierMask = [.command]
+        settingsCommaItem.target = self
+        appMenu.addItem(settingsCommaItem)
+
+        let settingsTabItem = NSMenuItem(
+            title: "Show Settings Tab",
+            action: #selector(openSettings(_:)),
+            keyEquivalent: "2"
+        )
+        settingsTabItem.keyEquivalentModifierMask = [.command]
+        settingsTabItem.target = self
+        appMenu.addItem(settingsTabItem)
 
         appMenu.addItem(.separator())
 
@@ -128,12 +164,28 @@ private final class AppDelegate: NSObject, NSApplicationDelegate {
 
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
+
+        // Edit Menu (enables standard ⌘X / ⌘C / ⌘V / ⌘A in TextField controls)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
         NSApplication.shared.mainMenu = mainMenu
     }
 
     @objc
+    private func openMonitor(_ sender: Any?) {
+        controller?.openMainWindow(tab: .monitor, closePopover: true)
+    }
+
+    @objc
     private func openSettings(_ sender: Any?) {
-        controller?.openSettingsWindow()
+        controller?.openMainWindow(tab: .settings, closePopover: true)
     }
 
     @objc
