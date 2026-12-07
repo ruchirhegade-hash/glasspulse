@@ -810,9 +810,9 @@ struct SettingsView: View {
                 Color(white: 0.12),
             ]
             : [
-                Color(white: 0.84),
-                Color(white: 0.93),
-                Color(white: 0.80),
+                Color(white: 0.58),
+                Color(white: 0.70),
+                Color(white: 0.56),
             ]
 
         return ZStack {
@@ -835,20 +835,20 @@ struct SettingsView: View {
                 band.closeSubpath()
                 context.fill(
                     band,
-                    with: .color(isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.05))
+                    with: .color(isDark ? Color.white.opacity(0.055) : Color.black.opacity(0.06))
                 )
 
-                // Subtle geometric circles so Background Opacity transitions remain clearly legible
+                // Subtle architectural curves so Background Opacity transitions remain clearly legible
                 let leftCircle = Path(
                     ellipseIn: CGRect(x: w * 0.04, y: h * 0.16, width: h * 0.92, height: h * 0.92)
                 )
                 context.fill(
                     leftCircle,
-                    with: .color(isDark ? Color.white.opacity(0.04) : Color.white.opacity(0.32))
+                    with: .color(isDark ? Color.white.opacity(0.04) : Color.white.opacity(0.10))
                 )
                 context.stroke(
                     leftCircle,
-                    with: .color(isDark ? Color.white.opacity(0.09) : Color.black.opacity(0.09)),
+                    with: .color(isDark ? Color.white.opacity(0.09) : Color.white.opacity(0.22)),
                     lineWidth: 0.75
                 )
 
@@ -857,11 +857,11 @@ struct SettingsView: View {
                 )
                 context.fill(
                     rightCircle,
-                    with: .color(isDark ? Color.black.opacity(0.18) : Color.black.opacity(0.055))
+                    with: .color(isDark ? Color.black.opacity(0.18) : Color.black.opacity(0.08))
                 )
                 context.stroke(
                     rightCircle,
-                    with: .color(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.08)),
+                    with: .color(isDark ? Color.white.opacity(0.08) : Color.white.opacity(0.16)),
                     lineWidth: 0.75
                 )
             }
@@ -1101,7 +1101,7 @@ struct SettingsView: View {
                 .opacity(isGaugeScaleInactive ? 0.52 : 1.0)
 
                 if isGaugeScaleInactive {
-                    Text("Gauge Scale is preserved for other Gauge Styles and hidden in Number Only.")
+                    Text("Gauge Scale is preserved for other Gauge Styles and disabled in Number Only.")
                         .font(.system(size: 10.5, weight: .regular, design: .rounded))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

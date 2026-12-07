@@ -245,6 +245,8 @@ public enum GaugeStyle: String, CaseIterable, Identifiable, Codable, Hashable, S
 public struct AppearanceSettings: Codable, Hashable, Sendable {
     public static let backgroundOpacityRange: ClosedRange<Double> = 0.0...1.0
     public static let scaleRange: ClosedRange<Double> = 0.65...1.60
+    /// Background Opacity at or below this threshold fully hides the frosted-glass backdrop.
+    public static let backdropHideThreshold: Double = 0.02
 
     public var colorTheme: CardColorTheme
     public var showGraphs: Bool
@@ -267,6 +269,20 @@ public struct AppearanceSettings: Codable, Hashable, Sendable {
     public static func clampScale(_ value: Double) -> Double {
         guard value.isFinite else { return 1.0 }
         return min(scaleRange.upperBound, max(scaleRange.lowerBound, value))
+    }
+
+    /// Returns a canonicalized copy with normalized Color Theme and clamped
+    /// Background Opacity, Number Scale, and Gauge Scale.
+    public func normalized() -> AppearanceSettings {
+        AppearanceSettings(
+            colorTheme: colorTheme,
+            showGraphs: showGraphs,
+            showSecondaryStats: showSecondaryStats,
+            gaugeStyle: gaugeStyle,
+            backgroundOpacity: backgroundOpacity,
+            numberScale: numberScale,
+            gaugeScale: gaugeScale
+        )
     }
 
     public init(

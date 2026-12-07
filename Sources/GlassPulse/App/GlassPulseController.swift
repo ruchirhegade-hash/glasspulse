@@ -557,7 +557,7 @@ final class GlassPulseController {
         panelController.applyPresentationMode(
             isArrangeMode: isArrangeMode,
             floatOnTop: deck.floatOnTop,
-            shouldShowShadow: geometry.shouldShowWindowShadow
+            shouldShowShadow: geometry.shouldShowShadow
         )
 
         if !isInteractivelyEditing {

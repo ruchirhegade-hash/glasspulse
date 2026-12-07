@@ -82,10 +82,7 @@ struct GlassCardView: View {
             let height = proxy.size.height > 1 ? proxy.size.height : CGFloat(clampedCardSize.height)
             let liveCardSize = CardSize(width: Double(width), height: Double(height)).clamped()
             let geometry = CardVisualGeometry.solve(for: liveCardSize, appearance: appearance)
-            let palette = CardPalette(
-                theme: appearance.colorTheme,
-                highContrast: geometry.usesLowOpacityContrastScrim
-            )
+            let palette = CardPalette(theme: appearance.colorTheme)
             let cornerRadius = CGFloat(geometry.cornerRadius)
             let cardShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
@@ -94,7 +91,7 @@ struct GlassCardView: View {
                 backdropLayer(geometry: geometry, cornerRadius: cornerRadius)
 
                 // Subtle neutral glass surface sheen scaled strictly by Background Opacity
-                if geometry.borderOpacityMultiplier > 0.001 {
+                if geometry.shouldRenderBackdrop {
                     glassSheenOverlay
                         .opacity(geometry.borderOpacityMultiplier)
                 }
@@ -213,8 +210,7 @@ struct GlassCardView: View {
         case .bar, .segmented:
             if appearance.showSecondaryStats {
                 let gaugeHeight = appearance.gaugeStyle == .bar ? geometry.barHeight : geometry.segmentedHeight
-                let innerGap = max(2.0, geometry.sectionSpacing * 0.6)
-                let remainingHeight = geometry.availableCenterHeight - gaugeHeight - innerGap
+                let remainingHeight = geometry.availableCenterHeight - gaugeHeight - geometry.innerGap
                 let showSecondLine = remainingHeight >= 21.0
 
                 MetricGaugeView(
@@ -309,7 +305,7 @@ struct GlassCardView: View {
 
     @ViewBuilder
     private func backdropLayer(geometry: CardVisualGeometry, cornerRadius: CGFloat) -> some View {
-        if geometry.backdropOpacity > 0.02 {
+        if geometry.shouldRenderBackdrop {
             if usesSystemVibrancy {
                 VisualEffectBlurView(
                     material: .hudWindow,
@@ -353,7 +349,7 @@ struct GlassCardView: View {
             if isArrangeMode {
                 shape
                     .strokeBorder(palette.arrangeBorder, lineWidth: 1.5)
-            } else if geometry.borderOpacityMultiplier > 0.001 {
+            } else if geometry.shouldRenderBackdrop {
                 shape
                     .strokeBorder(
                         palette.border.opacity(geometry.borderOpacityMultiplier),

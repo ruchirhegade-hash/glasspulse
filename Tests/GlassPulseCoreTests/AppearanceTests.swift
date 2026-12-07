@@ -161,6 +161,19 @@ struct AppearanceTests {
         #expect(clamped.numberScale == 1.60)
         #expect(clamped.gaugeScale == 1.0)
         #expect(clamped.gaugeStyle == .segmented)
+
+        // Backdrop hide threshold and normalized() helper canonicalize mutated fields
+        #expect(AppearanceSettings.backdropHideThreshold == 0.02)
+        var mutated = AppearanceSettings.default
+        mutated.colorTheme = .custom(hex: "3b82f6")
+        mutated.backgroundOpacity = 2.5
+        mutated.numberScale = 0.1
+        mutated.gaugeScale = .infinity
+        let normalized = mutated.normalized()
+        #expect(normalized.colorTheme == .custom(hex: "#3B82F6"))
+        #expect(normalized.backgroundOpacity == 1.0)
+        #expect(normalized.numberScale == 0.65)
+        #expect(normalized.gaugeScale == 1.0)
     }
 
     @Test("AppearanceSettings v3 round-trips through JSON and migrates v2 payloads and invalid values cleanly")

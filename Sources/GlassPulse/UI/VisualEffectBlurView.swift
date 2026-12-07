@@ -1,4 +1,5 @@
 import AppKit
+import GlassPulseCore
 import SwiftUI
 
 /// Wraps AppKit's `NSVisualEffectView` for authentic macOS frosted-glass vibrancy.
@@ -28,11 +29,6 @@ struct VisualEffectBlurView: NSViewRepresentable {
         self.opacity = opacity
     }
 
-    private var clampedOpacity: Double {
-        guard opacity.isFinite else { return 1.0 }
-        return min(max(opacity, 0.0), 1.0)
-    }
-
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = CardVisualEffectView()
         view.wantsLayer = true
@@ -58,8 +54,8 @@ struct VisualEffectBlurView: NSViewRepresentable {
             nsView.isEmphasized = isEmphasized
         }
 
-        let resolvedOpacity = clampedOpacity
-        let shouldHide = resolvedOpacity <= 0.02
+        let resolvedOpacity = AppearanceSettings.clampOpacity(opacity)
+        let shouldHide = resolvedOpacity <= AppearanceSettings.backdropHideThreshold
         let targetAlpha: CGFloat = shouldHide ? 0.0 : CGFloat(resolvedOpacity)
         if abs(nsView.alphaValue - targetAlpha) > 0.0001 {
             nsView.alphaValue = targetAlpha

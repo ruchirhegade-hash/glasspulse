@@ -121,7 +121,7 @@ struct MetricGaugeView<Accessory: View>: View {
 
     private var barGauge: some View {
         let barHeight = CGFloat(geometry.barHeight)
-        let innerGap = CGFloat(max(2.0, geometry.sectionSpacing * 0.6))
+        let innerGap = CGFloat(geometry.innerGap)
 
         return VStack(alignment: .leading, spacing: innerGap) {
             linearReadoutRow
@@ -158,7 +158,7 @@ struct MetricGaugeView<Accessory: View>: View {
     private var segmentedGauge: some View {
         let tickCount = max(2, geometry.segmentedTickCount)
         let tickHeight = CGFloat(geometry.segmentedHeight)
-        let innerGap = CGFloat(max(2.0, geometry.sectionSpacing * 0.6))
+        let innerGap = CGFloat(geometry.innerGap)
         let tickSpacing: CGFloat = isCompact ? 2.5 : (tickCount >= 14 ? 2.5 : 3.5)
         let tickCornerRadius = min(2.5, tickHeight * 0.22)
         let filledCount: Int = if isDimmed || clampedProgress <= 0.001 {

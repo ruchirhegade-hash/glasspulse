@@ -93,15 +93,7 @@ public final class DeckStore: Sendable {
     /// Replaces the Deck's Appearance settings (normalizing Color Theme and clamping
     /// Background Opacity, Number Scale, and Gauge Scale) and persists atomically.
     public func setAppearance(_ appearance: AppearanceSettings) {
-        let normalized = AppearanceSettings(
-            colorTheme: appearance.colorTheme,
-            showGraphs: appearance.showGraphs,
-            showSecondaryStats: appearance.showSecondaryStats,
-            gaugeStyle: appearance.gaugeStyle,
-            backgroundOpacity: appearance.backgroundOpacity,
-            numberScale: appearance.numberScale,
-            gaugeScale: appearance.gaugeScale
-        )
+        let normalized = appearance.normalized()
         mutateAndPersist { deck in
             deck.appearance = normalized
         }

@@ -38,23 +38,23 @@ struct CardPalette: Equatable, Sendable {
 
     static let monochrome = CardPalette(theme: .monochrome)
 
-    init(theme: CardColorTheme = .monochrome, highContrast: Bool = false) {
+    init(theme: CardColorTheme = .monochrome) {
         let normalized = theme.normalized()
         self.theme = normalized
 
         if let rgb = normalized.rgbColor {
             let tint = Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
             self.isMonochrome = false
-            self.foreground = highContrast ? Color.white : Color.white.opacity(0.94)
-            self.secondaryForeground = Color.white.opacity(highContrast ? 0.84 : 0.64)
-            self.tertiaryForeground = Color.white.opacity(highContrast ? 0.64 : 0.44)
+            self.foreground = Color.white.opacity(0.96)
+            self.secondaryForeground = Color.white.opacity(0.76)
+            self.tertiaryForeground = Color.white.opacity(0.54)
             self.accent = tint
 
             self.ringStroke = tint
-            self.ringTrack = Color.white.opacity(highContrast ? 0.24 : 0.14)
+            self.ringTrack = Color.white.opacity(0.20)
 
             self.sparklineStroke = tint
-            self.sparklineFill = tint.opacity(highContrast ? 0.18 : 0.14)
+            self.sparklineFill = tint.opacity(0.16)
             self.sparklineDotFill = Color.white.opacity(0.98)
             self.sparklineDotStroke = tint
 
@@ -62,33 +62,33 @@ struct CardPalette: Equatable, Sendable {
             self.arrangeBorder = tint.opacity(0.74)
 
             self.badgeForeground = tint
-            self.badgeFill = tint.opacity(highContrast ? 0.18 : 0.14)
-            self.badgeBorder = tint.opacity(highContrast ? 0.36 : 0.28)
+            self.badgeFill = tint.opacity(0.16)
+            self.badgeBorder = tint.opacity(0.32)
 
             self.controlFill = Color.white.opacity(0.11)
             self.controlAccentFill = tint.opacity(0.20)
             self.controlAccentBorder = tint.opacity(0.42)
         } else {
             self.isMonochrome = true
-            self.foreground = highContrast ? Color.white : Color.white.opacity(0.92)
-            self.secondaryForeground = Color.white.opacity(highContrast ? 0.84 : 0.62)
-            self.tertiaryForeground = Color.white.opacity(highContrast ? 0.64 : 0.42)
-            self.accent = Color.white.opacity(highContrast ? 0.98 : 0.88)
+            self.foreground = Color.white.opacity(0.96)
+            self.secondaryForeground = Color.white.opacity(0.76)
+            self.tertiaryForeground = Color.white.opacity(0.54)
+            self.accent = Color.white.opacity(0.94)
 
-            self.ringStroke = Color.white.opacity(highContrast ? 0.98 : 0.88)
-            self.ringTrack = Color.white.opacity(highContrast ? 0.24 : 0.14)
+            self.ringStroke = Color.white.opacity(0.94)
+            self.ringTrack = Color.white.opacity(0.20)
 
-            self.sparklineStroke = Color.white.opacity(highContrast ? 0.95 : 0.82)
-            self.sparklineFill = Color.white.opacity(highContrast ? 0.16 : 0.12)
-            self.sparklineDotFill = Color.white.opacity(highContrast ? 1.0 : 0.94)
-            self.sparklineDotStroke = Color.white.opacity(highContrast ? 0.86 : 0.70)
+            self.sparklineStroke = Color.white.opacity(0.90)
+            self.sparklineFill = Color.white.opacity(0.14)
+            self.sparklineDotFill = Color.white.opacity(0.98)
+            self.sparklineDotStroke = Color.white.opacity(0.80)
 
             self.border = Color.white.opacity(0.18)
             self.arrangeBorder = Color.white.opacity(0.55)
 
-            self.badgeForeground = Color.white.opacity(highContrast ? 0.96 : 0.82)
-            self.badgeFill = Color.white.opacity(highContrast ? 0.14 : 0.10)
-            self.badgeBorder = Color.white.opacity(highContrast ? 0.28 : 0.16)
+            self.badgeForeground = Color.white.opacity(0.90)
+            self.badgeFill = Color.white.opacity(0.12)
+            self.badgeBorder = Color.white.opacity(0.22)
 
             self.controlFill = Color.white.opacity(0.11)
             self.controlAccentFill = Color.white.opacity(0.18)

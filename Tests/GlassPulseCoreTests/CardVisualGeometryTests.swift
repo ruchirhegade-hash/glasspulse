@@ -44,6 +44,8 @@ struct CardVisualGeometryTests {
                                     #expect(g.horizontalPadding.isFinite && g.horizontalPadding > 0)
                                     #expect(g.verticalPadding.isFinite && g.verticalPadding > 0)
                                     #expect(g.sectionSpacing.isFinite && g.sectionSpacing > 0)
+                                    #expect(g.innerGap.isFinite && g.innerGap >= 2.0)
+                                    #expect(abs(g.innerGap - max(2.0, g.sectionSpacing * 0.6)) < 0.0001)
                                     #expect(g.cornerRadius.isFinite && g.cornerRadius > 0)
                                     #expect(g.headerHeight.isFinite && g.headerHeight > 0)
                                     #expect(g.headerFontSize.isFinite && g.headerFontSize > 0)
@@ -81,7 +83,8 @@ struct CardVisualGeometryTests {
                                     // Primary number typography bounds per Gauge Style
                                     switch gaugeStyle {
                                     case .ring, .arc:
-                                        #expect(g.primaryNumberFontSize <= g.radialDiameter * 0.34 + 0.001)
+                                        let innerDiameterCap = max(8.0, (g.radialDiameter - g.radialLineWidth * 2.0) * 0.44)
+                                        #expect(g.primaryNumberFontSize <= innerDiameterCap + 0.001)
                                     case .bar:
                                         #expect(g.primaryNumberFontSize + g.barHeight <= g.availableCenterHeight + 0.001)
                                     case .segmented:
@@ -89,20 +92,22 @@ struct CardVisualGeometryTests {
                                     case .numberOnly:
                                         let heroCap = min(
                                             g.availableCenterHeight * (showSecondaryStats ? 0.56 : 0.82),
-                                            g.availableContentWidth * 0.32
+                                            g.availableContentWidth * (showSecondaryStats ? 0.20 : 0.32)
                                         )
                                         #expect(g.primaryNumberFontSize <= heroCap + 0.001)
                                     }
 
                                     // Opacity decoupling invariants
                                     #expect(g.borderOpacityMultiplier == g.backdropOpacity)
-                                    if opacity <= 0.02 {
+                                    #expect(g.shouldRenderBackdrop == (g.backdropOpacity > 0.0))
+                                    if opacity <= AppearanceSettings.backdropHideThreshold {
                                         #expect(g.backdropOpacity == 0.0)
+                                        #expect(g.shouldRenderBackdrop == false)
                                     } else {
                                         #expect(g.backdropOpacity == opacity)
+                                        #expect(g.shouldRenderBackdrop == true)
                                     }
-                                    #expect(g.shouldShowWindowShadow == (opacity > 0.08))
-                                    #expect(g.usesLowOpacityContrastScrim == (opacity < 0.30))
+                                    #expect(g.shouldShowShadow == (opacity > 0.08))
                                 }
                             }
                         }
@@ -198,6 +203,90 @@ struct CardVisualGeometryTests {
         }
     }
 
+    @Test("Ring and Arc Gauge Scale and Number Scale remain independent and Number Scale stays monotonic across 0.65...1.60")
+    func radialScaleIndependenceAndMonotonicNumberScale() {
+        for size in [CardSize.standard, CardSize.large] {
+            for showGraphs in Self.testBools {
+                for showSecondaryStats in Self.testBools {
+                    for gaugeStyle in [GaugeStyle.ring, GaugeStyle.arc] {
+                        // Changing Gauge Scale resizes radialDiameter without changing primaryNumberFontSize
+                        // when the ring is large enough to fit the number comfortably.
+                        let smallGauge = CardVisualGeometry.solve(
+                            for: size,
+                            appearance: AppearanceSettings(
+                                showGraphs: showGraphs,
+                                showSecondaryStats: showSecondaryStats,
+                                gaugeStyle: gaugeStyle,
+                                numberScale: 1.0,
+                                gaugeScale: 0.65
+                            )
+                        )
+                        let defaultGauge = CardVisualGeometry.solve(
+                            for: size,
+                            appearance: AppearanceSettings(
+                                showGraphs: showGraphs,
+                                showSecondaryStats: showSecondaryStats,
+                                gaugeStyle: gaugeStyle,
+                                numberScale: 1.0,
+                                gaugeScale: 1.0
+                            )
+                        )
+                        let largeGauge = CardVisualGeometry.solve(
+                            for: size,
+                            appearance: AppearanceSettings(
+                                showGraphs: showGraphs,
+                                showSecondaryStats: showSecondaryStats,
+                                gaugeStyle: gaugeStyle,
+                                numberScale: 1.0,
+                                gaugeScale: 1.6
+                            )
+                        )
+                        #expect(smallGauge.radialDiameter < defaultGauge.radialDiameter)
+                        #expect(defaultGauge.radialDiameter < largeGauge.radialDiameter)
+                        #expect(abs(smallGauge.primaryNumberFontSize - defaultGauge.primaryNumberFontSize) < 0.001)
+                        #expect(abs(defaultGauge.primaryNumberFontSize - largeGauge.primaryNumberFontSize) < 0.001)
+
+                        // Number Scale increases strictly monotonically across 0.65 -> 1.0 -> 1.3 -> 1.6 without early saturation
+                        let scaleSteps = [0.65, 1.0, 1.3, 1.6]
+                        let solvedFonts = scaleSteps.map { scale in
+                            CardVisualGeometry.solve(
+                                for: size,
+                                appearance: AppearanceSettings(
+                                    showGraphs: showGraphs,
+                                    showSecondaryStats: showSecondaryStats,
+                                    gaugeStyle: gaugeStyle,
+                                    numberScale: scale,
+                                    gaugeScale: 1.0
+                                )
+                            ).primaryNumberFontSize
+                        }
+                        #expect(solvedFonts[0] < solvedFonts[1])
+                        #expect(solvedFonts[1] < solvedFonts[2])
+                        #expect(solvedFonts[2] < solvedFonts[3])
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("Number Only with secondary stats caps hero font width budget at 20% to prevent starving detail lines")
+    func numberOnlySecondaryStatsWidthBudgetRegression() {
+        for size in [CardSize.standard, CardSize.maximum] {
+            for showGraphs in Self.testBools {
+                let g = CardVisualGeometry.solve(
+                    for: size,
+                    appearance: AppearanceSettings(
+                        showGraphs: showGraphs,
+                        showSecondaryStats: true,
+                        gaugeStyle: .numberOnly,
+                        numberScale: 1.6
+                    )
+                )
+                #expect(g.primaryNumberFontSize <= g.availableContentWidth * 0.20 + 0.001)
+            }
+        }
+    }
+
     @Test("Background Opacity thresholds cleanly disable ghost backdrop, border, and shadow at low opacity")
     func opacityThresholds() {
         let zero = CardVisualGeometry.solve(
@@ -205,59 +294,59 @@ struct CardVisualGeometryTests {
             appearance: AppearanceSettings(backgroundOpacity: 0.0)
         )
         #expect(zero.backdropOpacity == 0.0)
+        #expect(zero.shouldRenderBackdrop == false)
         #expect(zero.borderOpacityMultiplier == 0.0)
-        #expect(zero.shouldShowWindowShadow == false)
-        #expect(zero.usesLowOpacityContrastScrim == true)
+        #expect(zero.shouldShowShadow == false)
 
         let twoPercent = CardVisualGeometry.solve(
             for: .standard,
-            appearance: AppearanceSettings(backgroundOpacity: 0.02)
+            appearance: AppearanceSettings(backgroundOpacity: AppearanceSettings.backdropHideThreshold)
         )
         #expect(twoPercent.backdropOpacity == 0.0)
+        #expect(twoPercent.shouldRenderBackdrop == false)
         #expect(twoPercent.borderOpacityMultiplier == 0.0)
-        #expect(twoPercent.shouldShowWindowShadow == false)
-        #expect(twoPercent.usesLowOpacityContrastScrim == true)
+        #expect(twoPercent.shouldShowShadow == false)
 
         let eightPercent = CardVisualGeometry.solve(
             for: .standard,
             appearance: AppearanceSettings(backgroundOpacity: 0.08)
         )
         #expect(eightPercent.backdropOpacity == 0.08)
+        #expect(eightPercent.shouldRenderBackdrop == true)
         #expect(eightPercent.borderOpacityMultiplier == 0.08)
-        #expect(eightPercent.shouldShowWindowShadow == false)
-        #expect(eightPercent.usesLowOpacityContrastScrim == true)
+        #expect(eightPercent.shouldShowShadow == false)
 
         let ninePercent = CardVisualGeometry.solve(
             for: .standard,
             appearance: AppearanceSettings(backgroundOpacity: 0.09)
         )
-        #expect(ninePercent.shouldShowWindowShadow == true)
-        #expect(ninePercent.usesLowOpacityContrastScrim == true)
+        #expect(ninePercent.shouldRenderBackdrop == true)
+        #expect(ninePercent.shouldShowShadow == true)
 
         let thirtyPercent = CardVisualGeometry.solve(
             for: .standard,
             appearance: AppearanceSettings(backgroundOpacity: 0.30)
         )
-        #expect(thirtyPercent.shouldShowWindowShadow == true)
-        #expect(thirtyPercent.usesLowOpacityContrastScrim == false)
+        #expect(thirtyPercent.shouldRenderBackdrop == true)
+        #expect(thirtyPercent.shouldShowShadow == true)
 
         let half = CardVisualGeometry.solve(
             for: .standard,
             appearance: AppearanceSettings(backgroundOpacity: 0.5)
         )
         #expect(half.backdropOpacity == 0.5)
+        #expect(half.shouldRenderBackdrop == true)
         #expect(half.borderOpacityMultiplier == 0.5)
-        #expect(half.shouldShowWindowShadow == true)
-        #expect(half.usesLowOpacityContrastScrim == false)
+        #expect(half.shouldShowShadow == true)
 
         let full = CardVisualGeometry.solve(
             for: .standard,
             appearance: AppearanceSettings(backgroundOpacity: 1.0)
         )
         #expect(full.backdropOpacity == 1.0)
+        #expect(full.shouldRenderBackdrop == true)
         #expect(full.borderOpacityMultiplier == 1.0)
-        #expect(full.shouldShowWindowShadow == true)
-        #expect(full.usesLowOpacityContrastScrim == false)
+        #expect(full.shouldShowShadow == true)
     }
 
     @Test("Solver clamps extreme aspect ratios and mutated out-of-range or non-finite inputs safely")
@@ -288,7 +377,8 @@ struct CardVisualGeometryTests {
                 #expect(g.headerHeight + g.sparklineHeight + g.availableCenterHeight <= clamped.height + 0.001)
                 // Non-finite opacity falls back to 1.0
                 #expect(g.backdropOpacity == 1.0)
-                #expect(g.shouldShowWindowShadow == true)
+                #expect(g.shouldRenderBackdrop == true)
+                #expect(g.shouldShowShadow == true)
             }
         }
     }

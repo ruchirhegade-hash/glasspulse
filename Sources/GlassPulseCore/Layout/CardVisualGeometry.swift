@@ -7,6 +7,7 @@ public struct CardVisualGeometry: Equatable, Sendable {
     public let horizontalPadding: Double
     public let verticalPadding: Double
     public let sectionSpacing: Double
+    public let innerGap: Double
     public let cornerRadius: Double
 
     public let headerHeight: Double
@@ -28,14 +29,15 @@ public struct CardVisualGeometry: Equatable, Sendable {
     public let secondaryDetailFontSize: Double
 
     public let backdropOpacity: Double
+    public let shouldRenderBackdrop: Bool
     public let borderOpacityMultiplier: Double
-    public let shouldShowWindowShadow: Bool
-    public let usesLowOpacityContrastScrim: Bool
+    public let shouldShowShadow: Bool
 
     public init(
         horizontalPadding: Double,
         verticalPadding: Double,
         sectionSpacing: Double,
+        innerGap: Double,
         cornerRadius: Double,
         headerHeight: Double,
         headerFontSize: Double,
@@ -52,13 +54,14 @@ public struct CardVisualGeometry: Equatable, Sendable {
         primaryDetailFontSize: Double,
         secondaryDetailFontSize: Double,
         backdropOpacity: Double,
+        shouldRenderBackdrop: Bool,
         borderOpacityMultiplier: Double,
-        shouldShowWindowShadow: Bool,
-        usesLowOpacityContrastScrim: Bool
+        shouldShowShadow: Bool
     ) {
         self.horizontalPadding = horizontalPadding
         self.verticalPadding = verticalPadding
         self.sectionSpacing = sectionSpacing
+        self.innerGap = innerGap
         self.cornerRadius = cornerRadius
         self.headerHeight = headerHeight
         self.headerFontSize = headerFontSize
@@ -75,9 +78,9 @@ public struct CardVisualGeometry: Equatable, Sendable {
         self.primaryDetailFontSize = primaryDetailFontSize
         self.secondaryDetailFontSize = secondaryDetailFontSize
         self.backdropOpacity = backdropOpacity
+        self.shouldRenderBackdrop = shouldRenderBackdrop
         self.borderOpacityMultiplier = borderOpacityMultiplier
-        self.shouldShowWindowShadow = shouldShowWindowShadow
-        self.usesLowOpacityContrastScrim = usesLowOpacityContrastScrim
+        self.shouldShowShadow = shouldShowShadow
     }
 
     /// Solves clean, non-overlapping visual layout geometry for a Card of `size` with `appearance`.
@@ -100,6 +103,7 @@ public struct CardVisualGeometry: Equatable, Sendable {
         let horizontalPadding = lerp(8.0, 18.0, wRatio)
         let verticalPadding = lerp(6.0, 15.0, hRatio)
         let sectionSpacing = lerp(3.0, 10.0, hRatio)
+        let innerGap = max(2.0, sectionSpacing * 0.6)
         let cornerRadius = lerp(13.0, 22.0, minRatio)
 
         let headerHeight = lerp(14.0, 24.0, hRatio)
@@ -154,14 +158,13 @@ public struct CardVisualGeometry: Equatable, Sendable {
         let primaryNumberFontSize: Double
         switch appearance.gaugeStyle {
         case .ring, .arc:
-            let radialFontCap = max(1.0, radialDiameter * 0.34)
-            let radialFontBase = radialDiameter * 0.24
+            let radialFontCap = max(8.0, (radialDiameter - radialLineWidth * 2.0) * 0.44)
+            let radialFontBase = baseRadialDiameter * 0.22
             let radialFontFloor = min(radialFontCap, 4.0)
             primaryNumberFontSize = clamp(radialFontBase * numberScale, min: radialFontFloor, max: radialFontCap)
 
         case .bar, .segmented:
             let gaugeHeight = appearance.gaugeStyle == .bar ? barHeight : segmentedHeight
-            let innerGap = max(2.0, sectionSpacing * 0.6)
             let remainingHeight = max(1.0, availableCenterHeight - gaugeHeight - innerGap)
             let verticalCap = max(1.0, remainingHeight * 0.78)
             let horizontalCap = max(1.0, availableContentWidth * (appearance.showSecondaryStats ? 0.16 : 0.28))
@@ -172,22 +175,24 @@ public struct CardVisualGeometry: Equatable, Sendable {
 
         case .numberOnly:
             let heightFactor = appearance.showSecondaryStats ? 0.56 : 0.82
-            let heroCap = max(1.0, min(availableCenterHeight * heightFactor, availableContentWidth * 0.32))
+            let widthFactor = appearance.showSecondaryStats ? 0.20 : 0.32
+            let heroCap = max(1.0, min(availableCenterHeight * heightFactor, availableContentWidth * widthFactor))
             let heroBase = heroCap * 0.625
             let heroFloor = min(heroCap, 6.0)
             primaryNumberFontSize = clamp(heroBase * numberScale, min: heroFloor, max: heroCap)
         }
 
         // Background Opacity decoupling: zero ghost box & zero shadow at low opacity
-        let backdropOpacity = backgroundOpacity <= 0.02 ? 0.0 : backgroundOpacity
+        let backdropOpacity = backgroundOpacity <= AppearanceSettings.backdropHideThreshold ? 0.0 : backgroundOpacity
+        let shouldRenderBackdrop = backdropOpacity > 0.0
         let borderOpacityMultiplier = backdropOpacity
-        let shouldShowWindowShadow = backgroundOpacity > 0.08
-        let usesLowOpacityContrastScrim = backgroundOpacity < 0.30
+        let shouldShowShadow = backgroundOpacity > 0.08
 
         return CardVisualGeometry(
             horizontalPadding: horizontalPadding,
             verticalPadding: verticalPadding,
             sectionSpacing: sectionSpacing,
+            innerGap: innerGap,
             cornerRadius: cornerRadius,
             headerHeight: headerHeight,
             headerFontSize: headerFontSize,
@@ -204,9 +209,9 @@ public struct CardVisualGeometry: Equatable, Sendable {
             primaryDetailFontSize: primaryDetailFontSize,
             secondaryDetailFontSize: secondaryDetailFontSize,
             backdropOpacity: backdropOpacity,
+            shouldRenderBackdrop: shouldRenderBackdrop,
             borderOpacityMultiplier: borderOpacityMultiplier,
-            shouldShowWindowShadow: shouldShowWindowShadow,
-            usesLowOpacityContrastScrim: usesLowOpacityContrastScrim
+            shouldShowShadow: shouldShowShadow
         )
     }
 
